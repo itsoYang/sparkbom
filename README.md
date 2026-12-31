@@ -10,3 +10,5 @@
 - 由人收口，决定采纳哪条方案
 
 跨机器协作、飞书写入和改代码放到后续阶段。
+
+技术选型见 [docs/tech-stack.md](docs/tech-stack.md)。
