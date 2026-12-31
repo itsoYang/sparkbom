@@ -11,30 +11,20 @@
 
 跨机器协作、飞书写入和改代码放到后续阶段。
 
-技术选型见 [docs/tech-stack.md](docs/tech-stack.md)。
+产品形态是桌面应用。技术选型见 [docs/tech-stack.md](docs/tech-stack.md)。
 
-## 本地运行
+## 运行
 
-需要 Node.js 22、pnpm，以及至少两个已安装并登录的本机 CLI：`codex`、`grok`、`dsh`。
+需要 Node.js、pnpm、Rust，以及 [Tauri 2 系统依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```bash
 pnpm install
-pnpm dev
+pnpm tauri dev
 ```
 
-- Hub：http://127.0.0.1:8787
-- 讨论室：http://127.0.0.1:5173
+本机没有 Codex / Grok Build / DeepSeek Harness 时，可以先选两个 Mock Agent 跑通讨论流程。
 
-讨论记录写在 `~/.sparkbom/sparkbom.db`。Hub 只读取项目目录的一层文件名和 Git 摘要，具体读代码由各 CLI 在该目录中自行完成。
-
-## 讨论流程
-
-1. 填写本地项目路径和议题，打开讨论室
-2. 可用的 Agent 各自给出方案
-3. 各 Agent 阅读全部方案并挑漏洞
-4. 由人选择采纳哪一份方案
-
-讨论期适配器按只读方式调用：
+讨论期适配器会限制为只读：
 
 - Codex：`codex exec --sandbox read-only -C <项目>`
 - Grok Build：`grok --cwd <项目> --sandbox read-only --tools read_file,grep,list_dir -p <议题>`

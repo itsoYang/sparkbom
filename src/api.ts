@@ -1,0 +1,37 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { AgentInfo, Discussion, ProjectInspection } from "./types";
+
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export function detectAgents(): Promise<AgentInfo[]> {
+  return invoke("detect_agents");
+}
+
+export function inspectProject(path: string): Promise<ProjectInspection> {
+  return invoke("inspect_project", { path });
+}
+
+export function pickProjectDir(): Promise<string | null> {
+  return invoke("pick_project_dir");
+}
+
+export function listDiscussions(): Promise<Discussion[]> {
+  return invoke("list_discussions");
+}
+
+export function startDiscussion(projectPath: string, topic: string, agentIds: string[]): Promise<Discussion> {
+  return invoke("start_discussion", {
+    request: { projectPath, topic, agentIds },
+  });
+}
+
+export function adoptProposal(discussionId: string, proposalId: string): Promise<Discussion> {
+  return invoke("adopt_proposal", { discussionId, proposalId });
+}
+
+export function onDiscussionUpdated(handler: (discussion: Discussion) => void): Promise<UnlistenFn> {
+  return listen<Discussion>("discussion-updated", (event) => handler(event.payload));
+}
