@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+set -euo pipefail
+prompt="${*: -1}"
+if [[ "$prompt" == *"交叉验证"* ]]; then
+  echo "DeepSeek Harness 挑错：SQLite 要能回看历史讨论，避免只存在内存里。"
+else
+  echo "DeepSeek Harness 方案：先独立发言，再交叉验证，最后由人决定采纳哪条。"
+fi

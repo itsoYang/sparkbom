@@ -1,0 +1,194 @@
+:root {
+  color: #1c1915;
+  background: #efe6d6;
+  font-family: "Iowan Old Style", "Palatino Linotype", "Songti SC", serif;
+  line-height: 1.5;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+.shell {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 32px 20px 64px;
+}
+
+.top {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 24px;
+}
+
+.eyebrow {
+  margin: 0;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-size: 12px;
+  color: #8a4b2f;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+}
+
+h1 {
+  font-size: 48px;
+}
+
+.lede,
+.hint,
+.path,
+.empty {
+  color: #5c5348;
+}
+
+.agents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 20px;
+}
+
+.chip {
+  min-width: 220px;
+  padding: 10px 12px;
+  border: 1px solid #cbbba4;
+  background: #f7f1e6;
+}
+
+.chip.on {
+  border-color: #2f6b4f;
+  background: #e5f0e8;
+}
+
+.chip span,
+.history small {
+  display: block;
+  font-size: 13px;
+  color: #5c5348;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: 320px 1fr;
+  gap: 16px;
+}
+
+.panel {
+  background: #fbf7f0;
+  border: 1px solid #d8cbb8;
+  padding: 18px;
+}
+
+label {
+  display: grid;
+  gap: 6px;
+  margin: 14px 0;
+}
+
+input,
+textarea {
+  width: 100%;
+  border: 1px solid #cbbba4;
+  background: white;
+  padding: 8px 10px;
+}
+
+button {
+  border: 1px solid #1c1915;
+  background: transparent;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+button.primary {
+  background: #1c1915;
+  color: #fbf7f0;
+}
+
+.snapshot,
+.history,
+.thread {
+  padding: 0;
+  margin: 12px 0 0;
+}
+
+.history,
+.thread {
+  list-style: none;
+}
+
+.history button {
+  width: 100%;
+  text-align: left;
+  margin-bottom: 8px;
+}
+
+.room-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: start;
+}
+
+.msg {
+  border-top: 1px solid #e4d8c6;
+  padding: 12px 0;
+}
+
+.msg header {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  color: #8a4b2f;
+}
+
+.msg pre {
+  white-space: pre-wrap;
+  font: inherit;
+  margin: 8px 0 0;
+}
+
+.decide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.error {
+  color: #9b2c2c;
+}
+
+.adopted {
+  color: #2f6b4f;
+}
+
+.banner {
+  margin-top: 16px;
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+
+  h1 {
+    font-size: 36px;
+  }
+}
