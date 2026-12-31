@@ -11,4 +11,4 @@
 
 跨机器协作、飞书写入和改代码放到后续阶段。
 
-技术选型见 [docs/tech-stack.md](docs/tech-stack.md)。
+产品形态是桌面应用。技术选型见 [docs/tech-stack.md](docs/tech-stack.md)。
