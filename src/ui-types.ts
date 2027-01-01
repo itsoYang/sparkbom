@@ -28,6 +28,7 @@ export interface GitWorktree {
   head: string
   isMain?: boolean
   dirtySummary?: string
+  changedFiles?: string[]
 }
 
 export interface WorkspaceProject {

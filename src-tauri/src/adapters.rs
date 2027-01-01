@@ -169,12 +169,66 @@ fn list_worktrees(project: &Path) -> Vec<WorktreeInfo> {
             }
         }
     }
+    let (dirty_summary, changed_files) = worktree_changes(project, project);
     vec![WorktreeInfo {
         path: project.display().to_string(),
         branch: if is_git_root(project) { "HEAD".into() } else { "local".into() },
         head: current_head(project),
         is_main: true,
+        dirty_summary,
+        changed_files,
     }]
+}
+
+fn worktree_changes(worktree: &Path, project: &Path) -> (Option<String>, Vec<String>) {
+    if !worktree.is_dir() || !is_git_root(worktree) {
+        return (None, Vec::new());
+    }
+    let mut files = Vec::new();
+    if let Ok(output) = std::process::Command::new("git")
+        .args(["-C", &worktree.display().to_string(), "status", "--porcelain"])
+        .output()
+    {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let path = line.get(3..).unwrap_or(line).trim();
+                if !path.is_empty() {
+                    files.push(path.to_string());
+                }
+            }
+        }
+    }
+    let base = if git_ok(project, &["show-ref", "--verify", "--quiet", "refs/heads/main"]) {
+        "main"
+    } else {
+        "HEAD"
+    };
+    if let Ok(output) = std::process::Command::new("git")
+        .args([
+            "-C",
+            &worktree.display().to_string(),
+            "diff",
+            "--name-only",
+            &format!("{base}...HEAD"),
+        ])
+        .output()
+    {
+        if output.status.success() {
+            for line in String::from_utf8_lossy(&output.stdout).lines() {
+                let path = line.trim();
+                if !path.is_empty() && !files.iter().any(|item| item == path) {
+                    files.push(path.to_string());
+                }
+            }
+        }
+    }
+    files.truncate(12);
+    let summary = if files.is_empty() {
+        Some("干净".into())
+    } else {
+        Some(format!("{} 个改动", files.len()))
+    };
+    (summary, files)
 }
 
 fn parse_worktrees(output: &str, project: &Path) -> Vec<WorktreeInfo> {
@@ -186,11 +240,14 @@ fn parse_worktrees(output: &str, project: &Path) -> Vec<WorktreeInfo> {
         if path.is_empty() {
             return;
         }
+        let (dirty_summary, changed_files) = worktree_changes(Path::new(path), project);
         worktrees.push(WorktreeInfo {
             path: path.to_string(),
             branch: branch.to_string(),
             head: shorten_head(head),
             is_main: Path::new(path) == project,
+            dirty_summary,
+            changed_files,
         });
     };
     for line in output.lines() {
@@ -442,7 +499,25 @@ fn run_mock(agent_id: &str, project_path: &Path, prompt: &str, mode: AgentMode) 
             agent_name(agent_id),
             project_path.display()
         );
-        std::fs::write(project_path.join("SPARKBOM_WORK.md"), &note)?;
+        let work_file = project_path.join("SPARKBOM_WORK.md");
+        if prompt.contains("继续干活") {
+            let previous = std::fs::read_to_string(&work_file).unwrap_or_default();
+            let followup = prompt
+                .split("主持人刚说：")
+                .nth(1)
+                .and_then(|rest| rest.lines().next())
+                .unwrap_or("继续处理")
+                .trim();
+            std::fs::write(
+                &work_file,
+                format!("{previous}\n继续处理：{followup}\n"),
+            )?;
+            return Ok(format!(
+                "{} 已在 Worktree 继续干活，并更新了 SPARKBOM_WORK.md。",
+                agent_name(agent_id)
+            ));
+        }
+        std::fs::write(&work_file, &note)?;
         return Ok(format!(
             "{} 已在 Worktree 开工，并写下 SPARKBOM_WORK.md。",
             agent_name(agent_id)
@@ -696,6 +771,15 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(branches.contains(&"main"));
         assert!(branches.contains(&"feat"));
+        fs::write(extra.join("export.txt"), "diff").unwrap();
+        let dirty = inspect_project(&workspace.path().display().to_string());
+        let feat = dirty.projects[0]
+            .worktrees
+            .iter()
+            .find(|item| item.branch == "feat")
+            .unwrap();
+        assert_eq!(feat.dirty_summary.as_deref(), Some("1 个改动"));
+        assert!(feat.changed_files.iter().any(|item| item.contains("export.txt")));
     }
 
     fn init_git_project(project: &Path) {

@@ -18,6 +18,8 @@ pub struct WorktreeInfo {
     pub branch: String,
     pub head: String,
     pub is_main: bool,
+    pub dirty_summary: Option<String>,
+    pub changed_files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

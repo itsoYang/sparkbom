@@ -12,6 +12,8 @@ export type WorktreeInfo = {
   branch: string;
   head: string;
   isMain: boolean;
+  dirtySummary: string | null;
+  changedFiles: string[];
 };
 
 export type WorkspaceProject = {

@@ -44,20 +44,36 @@ pub async fn reply_to_human(
         let db = db.lock().await;
         db.get_discussion(discussion_id)?
     };
-    if snapshot.status != "awaiting_decision" && snapshot.status != "decided" && snapshot.status != "worked" {
+    if snapshot.status != "awaiting_decision"
+        && snapshot.status != "decided"
+        && snapshot.status != "worked"
+    {
         return Ok(snapshot);
     }
     let resume_status = snapshot.status.clone();
+    let continue_work = snapshot.status == "worked"
+        && snapshot.assigned_agent_id.is_some()
+        && snapshot.work_worktree_path.is_some()
+        && should_continue_work(human_message, snapshot.assigned_agent_id.as_deref(), &snapshot.agent_ids);
     let id = discussion_id.to_string();
     let message = human_message.to_string();
     {
         let db = db.lock().await;
-        db.set_status(discussion_id, "replying", None)?;
+        db.set_status(
+            discussion_id,
+            if continue_work { "working" } else { "replying" },
+            None,
+        )?;
     }
     emit(&db, discussion_id, &on_update).await?;
     let reply_db = db.clone();
     tokio::spawn(async move {
-        if let Err(err) = run_replies(reply_db.clone(), &id, &message, &resume_status, &on_update).await {
+        let result = if continue_work {
+            run_continue_work(reply_db.clone(), &id, &message, &on_update).await
+        } else {
+            run_replies(reply_db.clone(), &id, &message, &resume_status, &on_update).await
+        };
+        if let Err(err) = result {
             let db = reply_db.lock().await;
             let _ = db.set_status(&id, &resume_status, Some(&err.to_string()));
             if let Ok(failed) = db.get_discussion(&id) {
@@ -123,6 +139,67 @@ pub async fn run_replies(
         let db = db.lock().await;
         db.set_status(discussion_id, resume_status, None)?;
         db.add_turn(discussion_id, reply_round, "hub", "本轮回复结束，讨论仍保持只读。")?;
+    }
+    emit(&db, discussion_id, on_update).await?;
+    Ok(())
+}
+
+fn should_continue_work(human_message: &str, assigned_agent_id: Option<&str>, agent_ids: &[String]) -> bool {
+    let Some(assigned) = assigned_agent_id else {
+        return false;
+    };
+    let mentioned = reply_targets(human_message, agent_ids);
+    mentioned.len() == agent_ids.len() || mentioned.iter().any(|id| id == assigned)
+}
+
+pub async fn run_continue_work(
+    db: SharedDb,
+    discussion_id: &str,
+    human_message: &str,
+    on_update: &(dyn Fn(&Discussion) + Send + Sync),
+) -> Result<()> {
+    let snapshot = {
+        let db = db.lock().await;
+        db.get_discussion(discussion_id)?
+    };
+    let agent_id = snapshot
+        .assigned_agent_id
+        .clone()
+        .ok_or_else(|| SparkError::msg("还没有指定干活的 Agent"))?;
+    let worktree_path = snapshot
+        .work_worktree_path
+        .clone()
+        .ok_or_else(|| SparkError::msg("还没有可继续干活的 Worktree"))?;
+    let round = snapshot.turns.iter().map(|turn| turn.round).max().unwrap_or(3).max(3) + 1;
+    {
+        let db = db.lock().await;
+        db.add_turn(
+            discussion_id,
+            round,
+            "hub",
+            &format!("{} 继续在 Worktree 干活。", agent_name(&agent_id)),
+        )?;
+    }
+    emit(&db, discussion_id, on_update).await?;
+
+    let prompt = continue_work_prompt(&snapshot, human_message);
+    match adapters::run_agent_mode(&agent_id, Path::new(&worktree_path), &prompt, AgentMode::Work).await {
+        Ok(content) => {
+            let db = db.lock().await;
+            db.add_turn(discussion_id, round, &agent_id, &content)?;
+            db.set_status(discussion_id, "worked", None)?;
+            db.add_turn(discussion_id, round, "hub", "指定 Agent 已按这条消息继续干完一轮。")?;
+        }
+        Err(err) => {
+            let db = db.lock().await;
+            db.add_turn(
+                discussion_id,
+                round,
+                &agent_id,
+                &format!("{} 未能继续干活：{err}", agent_name(&agent_id)),
+            )?;
+            db.set_status(discussion_id, "worked", Some(&err.to_string()))?;
+        }
     }
     emit(&db, discussion_id, on_update).await?;
     Ok(())
@@ -324,9 +401,45 @@ fn work_prompt(discussion: &Discussion, project_name: &str, worktree_path: &str,
     )
 }
 
+fn workspace_brief(project_path: &str) -> String {
+    let inspection = adapters::inspect_project(project_path);
+    if inspection.projects.is_empty() {
+        return format!("工作空间：{project_path}");
+    }
+    let projects = inspection
+        .projects
+        .iter()
+        .map(|project| {
+            let worktrees = project
+                .worktrees
+                .iter()
+                .map(|item| {
+                    let dirty = item.dirty_summary.clone().unwrap_or_else(|| "—".into());
+                    format!("{} ({dirty})", item.branch)
+                })
+                .collect::<Vec<_>>()
+                .join("、");
+            format!("- {} · {} · Worktree：{worktrees}", project.name, project.path)
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("工作空间：{project_path}\n项目：\n{projects}")
+}
+
 fn proposal_prompt(topic: &str, project_path: &str) -> String {
     format!(
-        "你正在 SparkBom 群聊中工作。这是只读讨论，禁止修改任何文件。\n工作空间：{project_path}\n议题：{topic}\n请独立给出方案，包含目标、建议改动、风险和验证方式。"
+        "你正在 SparkBom 群聊中工作。这是只读讨论，禁止修改任何文件。\n{}\n议题：{topic}\n请独立给出方案，包含目标、建议改动、风险和验证方式。",
+        workspace_brief(project_path)
+    )
+}
+
+fn continue_work_prompt(discussion: &Discussion, human_message: &str) -> String {
+    format!(
+        "你正在 SparkBom 群聊中继续干活。\n工作空间：{}\nWorktree：{}\n分支：{}\n议题：{}\n主持人刚说：{human_message}\n请在这个 Worktree 里继续实现，并汇报做了什么。",
+        discussion.project_path,
+        discussion.work_worktree_path.clone().unwrap_or_default(),
+        discussion.work_branch.clone().unwrap_or_default(),
+        discussion.topic
     )
 }
 
@@ -353,7 +466,8 @@ fn followup_prompt(
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "你正在 SparkBom 群聊中回复主持人。这是只读讨论，禁止修改任何文件。\n工作区：{project_path}\n议题：{topic}\n已有方案：\n{plans}\n最近对话：\n{recent}\n主持人刚说：{human_message}\n请针对主持人的问题作答，并引用你在本地项目中看到的依据。"
+        "你正在 SparkBom 群聊中回复主持人。这是只读讨论，禁止修改任何文件。\n{}\n议题：{topic}\n已有方案：\n{plans}\n最近对话：\n{recent}\n主持人刚说：{human_message}\n请针对主持人的问题作答，并引用你在本地项目中看到的依据。",
+        workspace_brief(project_path)
     )
 }
 
@@ -390,7 +504,8 @@ fn critique_prompt(topic: &str, project_path: &str, self_id: &str, proposals: &[
         .collect::<Vec<_>>()
         .join("\n\n");
     format!(
-        "你正在 SparkBom 群聊中做交叉验证。这是只读讨论，禁止修改任何文件。\n工作空间：{project_path}\n议题：{topic}\n其他方案：\n{others}\n请指出漏洞、遗漏和风险。"
+        "你正在 SparkBom 群聊中做交叉验证。这是只读讨论，禁止修改任何文件。\n{}\n议题：{topic}\n其他方案：\n{others}\n请指出漏洞、遗漏和风险。",
+        workspace_brief(project_path)
     )
 }
 
@@ -572,6 +687,30 @@ mod tests {
         let worktree = finished.work_worktree_path.clone().unwrap();
         assert!(Path::new(&worktree).join("SPARKBOM_WORK.md").is_file());
         assert!(finished.turns.iter().any(|turn| turn.agent_id == "mock-alpha" && turn.content.contains("开工")));
+
+        db.lock()
+            .await
+            .add_human_message(&discussion.id, "把导出说明补全")
+            .unwrap();
+        run_continue_work(db.clone(), &discussion.id, "把导出说明补全", &|_| {})
+            .await
+            .unwrap();
+        let continued = db.lock().await.get_discussion(&discussion.id).unwrap();
+        assert_eq!(continued.status, "worked");
+        let note = fs::read_to_string(Path::new(&worktree).join("SPARKBOM_WORK.md")).unwrap();
+        assert!(note.contains("把导出说明补全"));
+        assert!(continued
+            .turns
+            .iter()
+            .any(|turn| turn.agent_id == "mock-alpha" && turn.content.contains("继续干活")));
+    }
+
+    #[test]
+    fn mention_of_other_agent_does_not_continue_work() {
+        let agents = vec!["mock-alpha".into(), "mock-beta".into()];
+        assert!(should_continue_work("接着改导出", Some("mock-alpha"), &agents));
+        assert!(should_continue_work("请 @Mock Alpha 接着改", Some("mock-alpha"), &agents));
+        assert!(!should_continue_work("请 @Mock Beta 先看", Some("mock-alpha"), &agents));
     }
 
     #[tokio::test]
