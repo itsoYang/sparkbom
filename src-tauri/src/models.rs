@@ -11,12 +11,32 @@ pub struct AgentInfo {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct WorktreeInfo {
+    pub path: String,
+    pub branch: String,
+    pub head: String,
+    pub is_main: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceProject {
+    pub name: String,
+    pub path: String,
+    pub relative_path: String,
+    pub is_git: bool,
+    pub worktrees: Vec<WorktreeInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ProjectInspection {
     pub path: String,
     pub exists: bool,
     pub is_dir: bool,
     pub is_git: bool,
     pub entries: Vec<String>,
+    pub projects: Vec<WorkspaceProject>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

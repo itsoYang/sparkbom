@@ -5,12 +5,28 @@ export type AgentInfo = {
   detail: string;
 };
 
+export type WorktreeInfo = {
+  path: string;
+  branch: string;
+  head: string;
+  isMain: boolean;
+};
+
+export type WorkspaceProject = {
+  name: string;
+  path: string;
+  relativePath: string;
+  isGit: boolean;
+  worktrees: WorktreeInfo[];
+};
+
 export type ProjectInspection = {
   path: string;
   exists: boolean;
   isDir: boolean;
   isGit: boolean;
   entries: string[];
+  projects: WorkspaceProject[];
 };
 
 export type Turn = {

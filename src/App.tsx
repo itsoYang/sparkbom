@@ -146,7 +146,12 @@ function toAgentCli(agent: AgentInfo, enabled: boolean): AgentCLI {
   }
 }
 
-function discussionToGroup(discussion: Discussion, inspection: ProjectInspection | null): GroupChat {
+function discussionToGroup(
+  discussion: Discussion,
+  inspection: ProjectInspection | null,
+  mountedProjects: Record<string, boolean>,
+  activeWorktrees: Record<string, string>,
+): GroupChat {
   const proposals = discussion.proposals
   const proposalByAgent = new Map(proposals.map((proposal, index) => [proposal.agentId, { proposal, index }]))
   const messages: ChatMessage[] = discussion.turns.map((turn, index) => {
@@ -205,33 +210,49 @@ function discussionToGroup(discussion: Discussion, inspection: ProjectInspection
   const adopted = proposals.find((proposal) => proposal.id === discussion.adoptedProposalId)
   const adoptedIndex = adopted ? proposals.findIndex((proposal) => proposal.id === adopted.id) : -1
   const projectName = folderName(discussion.projectPath)
-  const worktreeId = `${discussion.id}-wt`
+  const discovered = inspection?.projects?.length
+    ? inspection.projects
+    : [
+        {
+          name: projectName,
+          path: discussion.projectPath,
+          relativePath: '.',
+          isGit: Boolean(inspection?.isGit),
+          worktrees: [
+            {
+              path: discussion.projectPath,
+              branch: inspection?.isGit ? 'HEAD' : 'local',
+              head: inspection?.isGit ? 'HEAD' : '—',
+              isMain: true,
+            },
+          ],
+        },
+      ]
 
   return {
     id: discussion.id,
     title: discussion.topic,
     workspaceName: projectName,
     workspacePath: discussion.projectPath,
-    projects: [
-      {
-        projectId: discussion.id,
-        projectName,
-        relativePath: discussion.projectPath,
-        activeWorktreeId: worktreeId,
-        mounted: true,
-        worktrees: [
-          {
-            id: worktreeId,
-            name: inspection?.isGit ? '当前目录' : '本地目录',
-            branch: inspection?.isGit ? 'git' : 'local',
-            path: discussion.projectPath,
-            head: inspection?.isGit ? 'HEAD' : '—',
-            isMain: true,
-            dirtySummary: inspection?.entries.slice(0, 3).join(' · '),
-          },
-        ],
-      },
-    ],
+    projects: discovered.map((project) => {
+      const worktrees = project.worktrees.map((worktree) => ({
+        id: worktree.path,
+        name: worktree.isMain ? '主 Worktree' : worktree.branch,
+        branch: worktree.branch,
+        path: worktree.path,
+        head: worktree.head,
+        isMain: worktree.isMain,
+      }))
+      const fallbackWorktreeId = worktrees.find((item) => item.isMain)?.id ?? worktrees[0]?.id ?? project.path
+      return {
+        projectId: project.path,
+        projectName: project.name,
+        relativePath: project.relativePath,
+        activeWorktreeId: activeWorktrees[project.path] ?? fallbackWorktreeId,
+        mounted: mountedProjects[project.path] ?? true,
+        worktrees,
+      }
+    }),
     updatedAt: formatStamp(discussion.turns[discussion.turns.length - 1]?.createdAt ?? discussion.createdAt),
     participantIds: discussion.agentIds.map((id) => toUiAgentId(id)).filter((id): id is AgentId => Boolean(id)),
     messages,
@@ -272,6 +293,8 @@ export default function App() {
   const [preselectedProposalId, setPreselectedProposalId] = useState<string | null>(null)
   const [projectPath, setProjectPath] = useState('')
   const [projectInspection, setProjectInspection] = useState<ProjectInspection | null>(null)
+  const [mountedProjects, setMountedProjects] = useState<Record<string, boolean>>({})
+  const [activeWorktrees, setActiveWorktrees] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -285,8 +308,11 @@ export default function App() {
   )
 
   const groups = useMemo(
-    () => discussions.map((discussion) => discussionToGroup(discussion, discussion.id === activeGroupId ? inspection : null)),
-    [discussions, activeGroupId, inspection],
+    () =>
+      discussions.map((discussion) =>
+        discussionToGroup(discussion, discussion.id === activeGroupId ? inspection : null, mountedProjects, activeWorktrees),
+      ),
+    [discussions, activeGroupId, inspection, mountedProjects, activeWorktrees],
   )
 
   const activeDiscussion = discussions.find((item) => item.id === activeGroupId) ?? null
@@ -603,7 +629,7 @@ export default function App() {
                   {activeGroup?.title ?? '选择或新建群聊'}
                 </h1>
                 <span
-                  title="只读共享：仅读取本地项目源码、目录结构与 Git 历史，不改代码"
+                  title="只读共享：仅读取工作空间里的项目、目录结构与 Git 历史，不改代码"
                   className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sem-green-border bg-sem-green-bg px-2 py-0.5 text-[11px] font-medium text-sem-green-fg"
                 >
                   <Icon name="lock" size={10.5} />
@@ -698,7 +724,7 @@ export default function App() {
           <div className="mx-auto max-w-[760px] space-y-5 px-4 py-6 sm:px-6">
             {!activeGroup && (
               <div className="rounded-2xl border border-line bg-card px-4 py-8 text-center text-[13px] text-secondary">
-                从左侧新建群聊，选择本地项目后开始只读讨论。
+                从左侧新建群聊，选择本地工作空间后开始只读讨论。
               </div>
             )}
 
@@ -914,8 +940,12 @@ export default function App() {
           open={contextOpen}
           group={activeGroup}
           agents={agents}
-          onToggleProjectMount={() => undefined}
-          onChangeWorktree={() => undefined}
+          onToggleProjectMount={(projectId) => {
+            setMountedProjects((prev) => ({ ...prev, [projectId]: !(prev[projectId] ?? true) }))
+          }}
+          onChangeWorktree={(projectId, worktreeId) => {
+            setActiveWorktrees((prev) => ({ ...prev, [projectId]: worktreeId }))
+          }}
           onAddWorktree={() => undefined}
           onAdoptProposal={(proposalId) => openDecisionFor(proposalId)}
           onOpenAgentSettings={() => openSettings('agents')}
