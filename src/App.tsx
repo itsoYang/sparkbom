@@ -229,6 +229,8 @@ function discussionToGroup(
               branch: inspection?.isGit ? 'HEAD' : 'local',
               head: inspection?.isGit ? 'HEAD' : '—',
               isMain: true,
+              dirtySummary: null,
+              changedFiles: [],
             },
           ],
         },
@@ -247,6 +249,8 @@ function discussionToGroup(
         path: worktree.path,
         head: worktree.head,
         isMain: worktree.isMain,
+        dirtySummary: worktree.dirtySummary ?? undefined,
+        changedFiles: worktree.changedFiles ?? [],
       }))
       const fallbackWorktreeId = worktrees.find((item) => item.isMain)?.id ?? worktrees[0]?.id ?? project.path
       return {
@@ -936,7 +940,13 @@ export default function App() {
                   handleSend()
                 }
               }}
-              placeholder={discussing ? '群成员正在处理，稍后再发…' : '围绕当前工作空间提问、让 Agent 交叉验证，或 @指定成员…'}
+              placeholder={
+                discussing
+                  ? '群成员正在处理，稍后再发…'
+                  : activeDiscussion?.status === 'worked'
+                    ? '继续让指定 Agent 在 Worktree 里干活，或 @其他成员只读回复…'
+                    : '围绕当前工作空间提问、让 Agent 交叉验证，或 @指定成员…'
+              }
               aria-label="输入群聊消息"
               disabled={!activeGroup || discussing}
               className="block max-h-32 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-muted"

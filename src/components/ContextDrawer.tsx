@@ -160,9 +160,20 @@ export function ContextDrawer({
                           {activeWt.head}
                         </span>
                         {activeWt.dirtySummary && (
-                          <span className="text-sem-amber-fg">{activeWt.dirtySummary}</span>
+                          <span className={activeWt.dirtySummary === '干净' ? 'text-muted' : 'text-sem-amber-fg'}>
+                            {activeWt.dirtySummary}
+                          </span>
                         )}
                       </div>
+                      {activeWt.changedFiles && activeWt.changedFiles.length > 0 && (
+                        <ul className="space-y-0.5 font-mono text-[10.5px] text-muted">
+                          {activeWt.changedFiles.slice(0, 4).map((file) => (
+                            <li key={file} className="truncate">
+                              {file}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
 
                       {isAdding && (
                         <form
