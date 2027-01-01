@@ -1,0 +1,158 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap');
+@import 'tailwindcss';
+
+@theme inline {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
+  --font-mono: 'SF Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-canvas: var(--sb-canvas);
+  --color-sidebar: var(--sb-sidebar);
+  --color-card: var(--sb-card);
+  --color-surface-subtle: var(--sb-surface-subtle);
+  --color-surface-hover: var(--sb-surface-hover);
+  --color-surface-active: var(--sb-surface-active);
+  --color-line: var(--sb-line);
+  --color-line-strong: var(--sb-line-strong);
+  --color-focus-ring: var(--sb-focus-ring);
+
+  --color-ink: var(--sb-ink);
+  --color-secondary: var(--sb-secondary);
+  --color-muted: var(--sb-muted);
+
+  --color-action: var(--sb-action);
+  --color-action-hover: var(--sb-action-hover);
+  --color-action-ink: var(--sb-action-ink);
+
+  --color-bubble-user: var(--sb-bubble-user);
+  --color-bubble-user-ink: var(--sb-bubble-user-ink);
+
+  --color-sem-green-bg: var(--sb-green-bg);
+  --color-sem-green-fg: var(--sb-green-fg);
+  --color-sem-green-border: var(--sb-green-border);
+
+  --color-sem-amber-bg: var(--sb-amber-bg);
+  --color-sem-amber-fg: var(--sb-amber-fg);
+  --color-sem-amber-border: var(--sb-amber-border);
+
+  --color-sem-rose-bg: var(--sb-rose-bg);
+  --color-sem-rose-fg: var(--sb-rose-fg);
+  --color-sem-rose-border: var(--sb-rose-border);
+
+  --color-agent-codex-bg: var(--sb-agent-codex-bg);
+  --color-agent-codex-fg: var(--sb-agent-codex-fg);
+  --color-agent-codex-ring: var(--sb-agent-codex-ring);
+
+  --color-agent-grok-bg: var(--sb-agent-grok-bg);
+  --color-agent-grok-fg: var(--sb-agent-grok-fg);
+  --color-agent-grok-ring: var(--sb-agent-grok-ring);
+
+  --color-agent-deepseek-bg: var(--sb-agent-deepseek-bg);
+  --color-agent-deepseek-fg: var(--sb-agent-deepseek-fg);
+  --color-agent-deepseek-ring: var(--sb-agent-deepseek-ring);
+
+  --color-agent-claude-bg: var(--sb-agent-claude-bg);
+  --color-agent-claude-fg: var(--sb-agent-claude-fg);
+  --color-agent-claude-ring: var(--sb-agent-claude-ring);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+
+    --sb-canvas: light-dark(#ffffff, #0e0e10);
+    --sb-sidebar: light-dark(#f4f4f6, #141417);
+    --sb-card: light-dark(#fafafa, #17171b);
+    --sb-surface-subtle: light-dark(#f2f2f5, #1d1d22);
+    --sb-surface-hover: light-dark(#ebebef, #232329);
+    --sb-surface-active: light-dark(#e5e5ea, #27272e);
+    --sb-line: light-dark(#e7e7ec, #25252b);
+    --sb-line-strong: light-dark(#d4d4dc, #35353e);
+    --sb-focus-ring: light-dark(#71717a, #71717a);
+
+    --sb-ink: light-dark(#141417, #f3f3f6);
+    --sb-secondary: light-dark(#52525c, #a6a6b2);
+    --sb-muted: light-dark(#858592, #70707d);
+
+    --sb-action: light-dark(#18181b, #f4f4f5);
+    --sb-action-hover: light-dark(#2c2c32, #e2e2e6);
+    --sb-action-ink: light-dark(#ffffff, #111113);
+
+    --sb-bubble-user: light-dark(#18181b, #26262e);
+    --sb-bubble-user-ink: light-dark(#fafafa, #f3f3f6);
+
+    --sb-green-bg: light-dark(#ecfdf5, #063526);
+    --sb-green-fg: light-dark(#116a4b, #4ade80);
+    --sb-green-border: light-dark(#c6f0dd, #11533b);
+
+    --sb-amber-bg: light-dark(#fffbeb, #362508);
+    --sb-amber-fg: light-dark(#a15c07, #fbbf24);
+    --sb-amber-border: light-dark(#f8e1a6, #573d0f);
+
+    --sb-rose-bg: light-dark(#fff1f2, #38111a);
+    --sb-rose-fg: light-dark(#be123c, #fb7185);
+    --sb-rose-border: light-dark(#fecdd3, #5e1d2c);
+
+    --sb-agent-codex-bg: light-dark(#eef7f3, #132922);
+    --sb-agent-codex-fg: light-dark(#156d50, #5eead4);
+    --sb-agent-codex-ring: light-dark(#cde9dd, #1f4438);
+
+    --sb-agent-grok-bg: light-dark(#f2f1f7, #201d2e);
+    --sb-agent-grok-fg: light-dark(#443b73, #c4b5fd);
+    --sb-agent-grok-ring: light-dark(#dfddf0, #342f4d);
+
+    --sb-agent-deepseek-bg: light-dark(#eef4fb, #142236);
+    --sb-agent-deepseek-fg: light-dark(#1e56a0, #7dd3fc);
+    --sb-agent-deepseek-ring: light-dark(#d2e3f8, #223b5e);
+
+    --sb-agent-claude-bg: light-dark(#fbf3ee, #301d15);
+    --sb-agent-claude-fg: light-dark(#9a4b25, #fdba74);
+    --sb-agent-claude-ring: light-dark(#f2dccf, #4d2f22);
+
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :root[data-theme='light'] {
+    color-scheme: light;
+  }
+
+  :root[data-theme='dark'] {
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--sb-canvas);
+    color: var(--sb-ink);
+    font-family: var(--font-sans);
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  button:not(:disabled) {
+    cursor: pointer;
+  }
+
+  :focus-visible {
+    outline: 1.5px solid var(--sb-focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Subtle native-like scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.14)) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.14));
+    border-radius: 9999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.25));
+  }
+}
