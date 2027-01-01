@@ -70,7 +70,20 @@ async fn send_human_message(
         .add_human_message(&discussion_id, &content)
         .map_err(|err| err.to_string())?;
     let _ = app.emit("discussion-updated", &discussion);
-    Ok(discussion)
+    let db = state.db.clone();
+    let handle = app.clone();
+    let message = content.trim().to_string();
+    orchestrator::reply_to_human(db.clone(), &discussion_id, &message, move |next| {
+        let _ = handle.emit("discussion-updated", next);
+    })
+    .await
+    .map_err(|err| err.to_string())?;
+    let latest = db
+        .lock()
+        .await
+        .get_discussion(&discussion_id)
+        .map_err(|err| err.to_string())?;
+    Ok(latest)
 }
 
 #[tauri::command]

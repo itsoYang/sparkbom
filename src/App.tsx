@@ -34,6 +34,7 @@ const STATUS_LABEL: Record<string, string> = {
   awaiting_decision: '等人收口',
   decided: '已定案',
   failed: '失败',
+  replying: '回复中',
 }
 
 const AGENT_META: Record<string, { uiId: AgentId; cliName: string; model: string; specialty: string; sandboxFlags: string }> = {
@@ -113,6 +114,19 @@ function proposalCode(index: number): string {
 
 function firstLine(text: string): string {
   return text.split('\n').map((line) => line.trim()).find(Boolean) ?? text
+}
+
+function isFresherDiscussion(current: Discussion | undefined, next: Discussion): boolean {
+  if (!current) return true
+  if (next.turns.length !== current.turns.length) return next.turns.length > current.turns.length
+  const busy = (status: string) => status === 'draft' || status === 'proposing' || status === 'critiquing' || status === 'replying'
+  return !(busy(next.status) && !busy(current.status))
+}
+
+function upsertDiscussion(prev: Discussion[], next: Discussion): Discussion[] {
+  const current = prev.find((item) => item.id === next.id)
+  if (!isFresherDiscussion(current, next)) return prev
+  return [next, ...prev.filter((item) => item.id !== next.id)]
 }
 
 function toAgentCli(agent: AgentInfo, enabled: boolean): AgentCLI {
@@ -294,7 +308,11 @@ export default function App() {
     [groupAgents],
   )
   const draft = activeGroup ? (drafts[activeGroup.id] ?? '') : ''
-  const discussing = activeDiscussion?.status === 'proposing' || activeDiscussion?.status === 'critiquing' || activeDiscussion?.status === 'draft'
+  const discussing =
+    activeDiscussion?.status === 'proposing' ||
+    activeDiscussion?.status === 'critiquing' ||
+    activeDiscussion?.status === 'draft' ||
+    activeDiscussion?.status === 'replying'
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -313,7 +331,7 @@ export default function App() {
     })
     let unlisten: (() => void) | undefined
     void onDiscussionUpdated((next) => {
-      setDiscussions((prev) => [next, ...prev.filter((item) => item.id !== next.id)])
+      setDiscussions((prev) => upsertDiscussion(prev, next))
       setActiveGroupId((current) => current || next.id)
     }).then((fn) => {
       unlisten = fn
@@ -381,7 +399,7 @@ export default function App() {
         topic,
         payload.participantIds.map(toBackendAgentId),
       )
-      setDiscussions((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
+      setDiscussions((prev) => upsertDiscussion(prev, created))
       setActiveGroupId(created.id)
       setNewGroupOpen(false)
       setMobileSidebarOpen(false)
@@ -403,7 +421,7 @@ export default function App() {
     setError(null)
     try {
       const next = await adoptProposal(activeDiscussion.id, proposal.id)
-      setDiscussions((prev) => [next, ...prev.filter((item) => item.id !== next.id)])
+      setDiscussions((prev) => upsertDiscussion(prev, next))
       setDecisionOpen(false)
       setPreselectedProposalId(null)
     } catch (err) {
@@ -432,14 +450,14 @@ export default function App() {
 
   const handleSend = (event?: FormEvent) => {
     event?.preventDefault()
-    if (!activeDiscussion || !draft.trim() || busy) return
+    if (!activeDiscussion || !draft.trim() || busy || discussing) return
     const discussionId = activeDiscussion.id
     const content = draft.trim()
     setBusy(true)
     setError(null)
     void sendHumanMessage(discussionId, content)
       .then((next) => {
-        setDiscussions((prev) => [next, ...prev.filter((item) => item.id !== next.id)])
+        setDiscussions((prev) => upsertDiscussion(prev, next))
         setDrafts((prev) => ({ ...prev, [discussionId]: '' }))
       })
       .catch((err) => setError(String(err)))
@@ -851,8 +869,9 @@ export default function App() {
                   handleSend()
                 }
               }}
-              placeholder="围绕当前工作空间提问、让 Agent 交叉验证，或 @指定成员…"
+              placeholder={discussing ? '群成员正在只读讨论，稍后再发…' : '围绕当前工作空间提问、让 Agent 交叉验证，或 @指定成员…'}
               aria-label="输入群聊消息"
+              disabled={!activeGroup || discussing}
               className="block max-h-32 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-muted"
             />
             <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
@@ -878,7 +897,7 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  disabled={!draft.trim()}
+                  disabled={!draft.trim() || discussing}
                   aria-label="发送消息"
                   className="inline-grid size-7.5 place-items-center rounded-lg bg-action text-action-ink transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-30"
                 >
