@@ -7,6 +7,7 @@ import {
   listDiscussions,
   onDiscussionUpdated,
   pickProjectDir,
+  sendHumanMessage,
   startDiscussion,
 } from './api'
 import { ContextDrawer } from './components/ContextDrawer'
@@ -431,7 +432,18 @@ export default function App() {
 
   const handleSend = (event?: FormEvent) => {
     event?.preventDefault()
-    if (!activeGroup || !draft.trim()) return
+    if (!activeDiscussion || !draft.trim() || busy) return
+    const discussionId = activeDiscussion.id
+    const content = draft.trim()
+    setBusy(true)
+    setError(null)
+    void sendHumanMessage(discussionId, content)
+      .then((next) => {
+        setDiscussions((prev) => [next, ...prev.filter((item) => item.id !== next.id)])
+        setDrafts((prev) => ({ ...prev, [discussionId]: '' }))
+      })
+      .catch((err) => setError(String(err)))
+      .finally(() => setBusy(false))
   }
 
   const getLastPreview = (group: GroupChat) => {

@@ -28,6 +28,10 @@ export function startDiscussion(projectPath: string, topic: string, agentIds: st
   });
 }
 
+export function sendHumanMessage(discussionId: string, content: string): Promise<Discussion> {
+  return invoke("send_human_message", { discussionId, content });
+}
+
 export function adoptProposal(discussionId: string, proposalId: string): Promise<Discussion> {
   return invoke("adopt_proposal", { discussionId, proposalId });
 }
