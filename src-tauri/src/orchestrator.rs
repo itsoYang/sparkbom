@@ -110,13 +110,7 @@ pub async fn run_replies(
     emit(&db, discussion_id, on_update).await?;
 
     for agent_id in &targets {
-        let prompt = followup_prompt(
-            &snapshot.topic,
-            &snapshot.project_path,
-            human_message,
-            &snapshot.proposals,
-            &snapshot.turns,
-        );
+        let prompt = followup_prompt(&snapshot, human_message);
         match adapters::run_agent(agent_id, project, &prompt).await {
             Ok(content) => {
                 let db = db.lock().await;
@@ -224,7 +218,7 @@ pub async fn run_rounds(
     emit(&db, discussion_id, on_update).await?;
 
     for agent_id in &snapshot.agent_ids {
-        let prompt = proposal_prompt(&snapshot.topic, &snapshot.project_path);
+        let prompt = proposal_prompt(&snapshot);
         match adapters::run_agent(agent_id, project, &prompt).await {
             Ok(content) => {
                 let db = db.lock().await;
@@ -260,7 +254,7 @@ pub async fn run_rounds(
     emit(&db, discussion_id, on_update).await?;
 
     for proposal in &after.proposals {
-        let prompt = critique_prompt(&snapshot.topic, &snapshot.project_path, &proposal.agent_id, &after.proposals);
+        let prompt = critique_prompt(&snapshot, &proposal.agent_id, &after.proposals);
         match adapters::run_agent(&proposal.agent_id, project, &prompt).await {
             Ok(content) => {
                 let db = db.lock().await;
@@ -326,6 +320,15 @@ pub async fn assign_work(
             &worktree.path,
             &worktree.branch,
         )?;
+        let mut context = crate::models::DiscussionContext {
+            mounted_projects: snapshot.mounted_projects.clone(),
+            selected_worktrees: snapshot.selected_worktrees.clone(),
+        };
+        context.mounted_projects.insert(project.path.clone(), true);
+        context
+            .selected_worktrees
+            .insert(project.path.clone(), worktree.path.clone());
+        db.set_discussion_context(&snapshot.id, &context)?;
         db.set_status(&snapshot.id, "working", None)?;
         db.add_turn(
             &snapshot.id,
@@ -401,35 +404,73 @@ fn work_prompt(discussion: &Discussion, project_name: &str, worktree_path: &str,
     )
 }
 
-fn workspace_brief(project_path: &str) -> String {
-    let inspection = adapters::inspect_project(project_path);
+pub fn workspace_brief(discussion: &Discussion) -> String {
+    let inspection = adapters::inspect_project(&discussion.project_path);
     if inspection.projects.is_empty() {
-        return format!("工作空间：{project_path}");
+        return format!("工作空间：{}", discussion.project_path);
     }
     let projects = inspection
         .projects
         .iter()
+        .filter(|project| discussion.mounted_projects.get(&project.path).copied().unwrap_or(true))
         .map(|project| {
-            let worktrees = project
+            let selected = discussion
+                .selected_worktrees
+                .get(&project.path)
+                .cloned()
+                .or_else(|| {
+                    project
+                        .worktrees
+                        .iter()
+                        .find(|item| item.is_main)
+                        .map(|item| item.path.clone())
+                })
+                .unwrap_or_else(|| project.path.clone());
+            let active = project
                 .worktrees
                 .iter()
-                .map(|item| {
-                    let dirty = item.dirty_summary.clone().unwrap_or_else(|| "—".into());
-                    format!("{} ({dirty})", item.branch)
-                })
-                .collect::<Vec<_>>()
-                .join("、");
-            format!("- {} · {} · Worktree：{worktrees}", project.name, project.path)
+                .find(|item| item.path == selected)
+                .cloned()
+                .or_else(|| project.worktrees.first().cloned());
+            let branch = active.as_ref().map(|item| item.branch.as_str()).unwrap_or("HEAD");
+            let dirty = active
+                .as_ref()
+                .and_then(|item| item.dirty_summary.clone())
+                .unwrap_or_else(|| "—".into());
+            let files = active
+                .as_ref()
+                .map(|item| item.changed_files.join("、"))
+                .filter(|value| !value.is_empty())
+                .unwrap_or_else(|| "无".into());
+            format!(
+                "- {} · 当前 Worktree：{selected} · 分支 {branch} · {dirty} · 改动文件：{files}",
+                project.name
+            )
         })
         .collect::<Vec<_>>()
         .join("\n");
-    format!("工作空间：{project_path}\n项目：\n{projects}")
+    let skipped = inspection
+        .projects
+        .iter()
+        .filter(|project| discussion.mounted_projects.get(&project.path) == Some(&false))
+        .map(|project| project.name.clone())
+        .collect::<Vec<_>>();
+    let skipped_line = if skipped.is_empty() {
+        String::new()
+    } else {
+        format!("\n未挂载项目：{}", skipped.join("、"))
+    };
+    format!(
+        "工作空间：{}\n当前讨论上下文：\n{projects}{skipped_line}",
+        discussion.project_path
+    )
 }
 
-fn proposal_prompt(topic: &str, project_path: &str) -> String {
+fn proposal_prompt(discussion: &Discussion) -> String {
     format!(
-        "你正在 SparkBom 群聊中工作。这是只读讨论，禁止修改任何文件。\n{}\n议题：{topic}\n请独立给出方案，包含目标、建议改动、风险和验证方式。",
-        workspace_brief(project_path)
+        "你正在 SparkBom 群聊中工作。这是只读讨论，禁止修改任何文件。\n{}\n议题：{}\n请只读取当前挂载项目及其选中的 Worktree，独立给出方案，包含目标、建议改动、风险和验证方式。",
+        workspace_brief(discussion),
+        discussion.topic
     )
 }
 
@@ -443,19 +484,15 @@ fn continue_work_prompt(discussion: &Discussion, human_message: &str) -> String 
     )
 }
 
-fn followup_prompt(
-    topic: &str,
-    project_path: &str,
-    human_message: &str,
-    proposals: &[Proposal],
-    turns: &[crate::models::Turn],
-) -> String {
-    let plans = proposals
+fn followup_prompt(discussion: &Discussion, human_message: &str) -> String {
+    let plans = discussion
+        .proposals
         .iter()
         .map(|item| format!("## {}\n{}", agent_name(&item.agent_id), item.content))
         .collect::<Vec<_>>()
         .join("\n\n");
-    let recent = turns
+    let recent = discussion
+        .turns
         .iter()
         .rev()
         .take(8)
@@ -466,8 +503,9 @@ fn followup_prompt(
         .collect::<Vec<_>>()
         .join("\n");
     format!(
-        "你正在 SparkBom 群聊中回复主持人。这是只读讨论，禁止修改任何文件。\n{}\n议题：{topic}\n已有方案：\n{plans}\n最近对话：\n{recent}\n主持人刚说：{human_message}\n请针对主持人的问题作答，并引用你在本地项目中看到的依据。",
-        workspace_brief(project_path)
+        "你正在 SparkBom 群聊中回复主持人。这是只读讨论，禁止修改任何文件。\n{}\n议题：{}\n已有方案：\n{plans}\n最近对话：\n{recent}\n主持人刚说：{human_message}\n请针对主持人的问题作答，并引用当前选中 Worktree 里看到的依据。",
+        workspace_brief(discussion),
+        discussion.topic
     )
 }
 
@@ -496,7 +534,7 @@ fn message_mentions(human_message: &str, agent_id: &str) -> bool {
     aliases.iter().any(|alias| human_message.contains(alias))
 }
 
-fn critique_prompt(topic: &str, project_path: &str, self_id: &str, proposals: &[Proposal]) -> String {
+fn critique_prompt(discussion: &Discussion, self_id: &str, proposals: &[Proposal]) -> String {
     let others = proposals
         .iter()
         .filter(|item| item.agent_id != self_id)
@@ -504,8 +542,9 @@ fn critique_prompt(topic: &str, project_path: &str, self_id: &str, proposals: &[
         .collect::<Vec<_>>()
         .join("\n\n");
     format!(
-        "你正在 SparkBom 群聊中做交叉验证。这是只读讨论，禁止修改任何文件。\n{}\n议题：{topic}\n其他方案：\n{others}\n请指出漏洞、遗漏和风险。",
-        workspace_brief(project_path)
+        "你正在 SparkBom 群聊中做交叉验证。这是只读讨论，禁止修改任何文件。\n{}\n议题：{}\n其他方案：\n{others}\n请指出漏洞、遗漏和风险。",
+        workspace_brief(discussion),
+        discussion.topic
     )
 }
 
@@ -711,6 +750,53 @@ mod tests {
         assert!(should_continue_work("接着改导出", Some("mock-alpha"), &agents));
         assert!(should_continue_work("请 @Mock Alpha 接着改", Some("mock-alpha"), &agents));
         assert!(!should_continue_work("请 @Mock Beta 先看", Some("mock-alpha"), &agents));
+    }
+
+    #[test]
+    fn discussion_brief_uses_selected_worktree_and_skips_unmounted_projects() {
+        let workspace = tempdir().unwrap();
+        let api = workspace.path().join("api");
+        init_git_project(&api);
+        fs::create_dir_all(workspace.path().join("web")).unwrap();
+        fs::write(workspace.path().join("web").join("package.json"), "{}").unwrap();
+        let feat = workspace.path().join("api-feat");
+        assert!(std::process::Command::new("git")
+            .args(["worktree", "add", feat.to_str().unwrap(), "-b", "feat"])
+            .current_dir(&api)
+            .output()
+            .unwrap()
+            .status
+            .success());
+
+        let mut discussion = Discussion {
+            id: "d1".into(),
+            project_path: workspace.path().display().to_string(),
+            topic: "加导出".into(),
+            status: "draft".into(),
+            agent_ids: vec!["mock-alpha".into(), "mock-beta".into()],
+            adopted_proposal_id: None,
+            assigned_agent_id: None,
+            work_project_path: None,
+            work_worktree_path: None,
+            work_branch: None,
+            mounted_projects: Default::default(),
+            selected_worktrees: Default::default(),
+            error: None,
+            created_at: "now".into(),
+            turns: vec![],
+            proposals: vec![],
+        };
+        discussion
+            .selected_worktrees
+            .insert(api.display().to_string(), feat.display().to_string());
+        discussion
+            .mounted_projects
+            .insert(workspace.path().join("web").display().to_string(), false);
+        let brief = workspace_brief(&discussion);
+        assert!(brief.contains(&feat.display().to_string()));
+        assert!(brief.contains("分支 feat"));
+        assert!(brief.contains("未挂载项目：web"));
+        assert!(!brief.contains("当前 Worktree：") || brief.contains("api"));
     }
 
     #[tokio::test]

@@ -44,6 +44,21 @@ export function createWorktree(projectPath: string, branch: string): Promise<Wor
   return invoke("create_worktree", { projectPath, branch });
 }
 
+export function worktreeDiff(worktreePath: string): Promise<string> {
+  return invoke("worktree_diff", { worktreePath });
+}
+
+export function setDiscussionContext(
+  discussionId: string,
+  mountedProjects: Record<string, boolean>,
+  selectedWorktrees: Record<string, string>,
+): Promise<Discussion> {
+  return invoke("set_discussion_context", {
+    discussionId,
+    context: { mountedProjects, selectedWorktrees },
+  });
+}
+
 export function assignWork(
   discussionId: string,
   agentId: string,

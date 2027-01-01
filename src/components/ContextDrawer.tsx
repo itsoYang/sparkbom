@@ -6,6 +6,7 @@ interface ContextDrawerProps {
   open: boolean
   group: GroupChat
   agents: AgentCLI[]
+  worktreeDiffs: Record<string, string>
   onToggleProjectMount: (projectId: string) => void
   onChangeWorktree: (projectId: string, worktreeId: string) => void
   onAddWorktree: (projectId: string, branchName: string) => void
@@ -18,6 +19,7 @@ export function ContextDrawer({
   open,
   group,
   agents,
+  worktreeDiffs,
   onToggleProjectMount,
   onChangeWorktree,
   onAddWorktree,
@@ -124,18 +126,31 @@ export function ContextDrawer({
                           Worktree
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <select
+                          <div
+                            role="listbox"
                             aria-label={`切换 ${proj.projectName} 的 Worktree`}
-                            value={proj.activeWorktreeId}
-                            onChange={(e) => onChangeWorktree(proj.projectId, e.target.value)}
-                            className="h-6.5 max-w-[155px] rounded-md border border-line bg-canvas px-1.5 font-mono text-[11px] text-ink outline-none focus:border-focus-ring"
+                            className="flex max-w-[170px] flex-wrap justify-end gap-1"
                           >
-                            {proj.worktrees.map((wt) => (
-                              <option key={wt.id} value={wt.id}>
-                                {wt.name}
-                              </option>
-                            ))}
-                          </select>
+                            {proj.worktrees.map((wt) => {
+                              const active = wt.id === proj.activeWorktreeId
+                              return (
+                                <button
+                                  key={wt.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={active}
+                                  onClick={() => onChangeWorktree(proj.projectId, wt.id)}
+                                  className={`h-6.5 rounded-md border px-1.5 font-mono text-[11px] transition-colors ${
+                                    active
+                                      ? 'border-ink bg-surface-active text-ink'
+                                      : 'border-line bg-canvas text-muted hover:border-line-strong hover:text-ink'
+                                  }`}
+                                >
+                                  {wt.isMain ? 'main' : wt.branch}
+                                </button>
+                              )
+                            })}
+                          </div>
                           <button
                             type="button"
                             title="关联只读 Worktree"
@@ -173,6 +188,11 @@ export function ContextDrawer({
                             </li>
                           ))}
                         </ul>
+                      )}
+                      {worktreeDiffs[activeWt.path] && (
+                        <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-subtle px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-secondary">
+                          {worktreeDiffs[activeWt.path]}
+                        </pre>
                       )}
 
                       {isAdding && (

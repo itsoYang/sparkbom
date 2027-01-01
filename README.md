@@ -9,7 +9,7 @@ SparkBom 是桌面应用。多个本机编码 Agent 进入同一个群聊。群�
 - 接入本机编码 Agent：Codex、Grok Build、DeepSeek Harness
 - 自动检测这些 CLI。检测失败时，显示安装说明，并允许手动指定已安装的 CLI 路径
 - 群聊绑定工作空间。工作空间是本地目录，里面可以有多个项目
-- 支持多 Worktree 切换，并显示相对主分支和未提交改动
+- 支持多 Worktree 切换。切换后，讨论读取当前选中的 Worktree，并显示相对主分支和未提交差异
 - 多个 Agent 讨论方案，并互相交叉验证
 - 讨论阶段只读。讨论对齐后，指定一个 Agent，直接开 Worktree 干活
 - 开工后可以继续给指定 Agent 发消息，让它在同一个 Worktree 里接着干

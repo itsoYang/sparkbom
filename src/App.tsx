@@ -10,7 +10,9 @@ import {
   pickProjectDir,
   sendHumanMessage,
   setAgentPath,
+  setDiscussionContext,
   startDiscussion,
+  worktreeDiff,
 } from './api'
 import { AssignWorkModal } from './components/AssignWorkModal'
 import { ContextDrawer } from './components/ContextDrawer'
@@ -122,6 +124,12 @@ function firstLine(text: string): string {
 function isFresherDiscussion(current: Discussion | undefined, next: Discussion): boolean {
   if (!current) return true
   if (next.turns.length !== current.turns.length) return next.turns.length > current.turns.length
+  if (
+    JSON.stringify(next.mountedProjects ?? {}) !== JSON.stringify(current.mountedProjects ?? {}) ||
+    JSON.stringify(next.selectedWorktrees ?? {}) !== JSON.stringify(current.selectedWorktrees ?? {})
+  ) {
+    return true
+  }
   const busy = (status: string) =>
     status === 'draft' || status === 'proposing' || status === 'critiquing' || status === 'replying' || status === 'working'
   return !(busy(next.status) && !busy(current.status))
@@ -154,8 +162,6 @@ function toAgentCli(agent: AgentInfo, enabled: boolean): AgentCLI {
 function discussionToGroup(
   discussion: Discussion,
   inspection: ProjectInspection | null,
-  mountedProjects: Record<string, boolean>,
-  activeWorktrees: Record<string, string>,
 ): GroupChat {
   const proposals = discussion.proposals
   const proposalByAgent = new Map(proposals.map((proposal, index) => [proposal.agentId, { proposal, index }]))
@@ -258,10 +264,11 @@ function discussionToGroup(
         projectName: project.name,
         relativePath: project.relativePath,
         isGit: project.isGit,
-        activeWorktreeId: discussion.workProjectPath === project.path && discussion.workWorktreePath
-          ? discussion.workWorktreePath
-          : (activeWorktrees[project.path] ?? fallbackWorktreeId),
-        mounted: mountedProjects[project.path] ?? true,
+        activeWorktreeId: discussion.selectedWorktrees?.[project.path]
+          ?? (discussion.workProjectPath === project.path && discussion.workWorktreePath
+            ? discussion.workWorktreePath
+            : fallbackWorktreeId),
+        mounted: discussion.mountedProjects?.[project.path] ?? true,
         worktrees,
       }
     }),
@@ -315,8 +322,7 @@ export default function App() {
   const [preselectedAgentId, setPreselectedAgentId] = useState<AgentId | null>(null)
   const [projectPath, setProjectPath] = useState('')
   const [projectInspection, setProjectInspection] = useState<ProjectInspection | null>(null)
-  const [mountedProjects, setMountedProjects] = useState<Record<string, boolean>>({})
-  const [activeWorktrees, setActiveWorktrees] = useState<Record<string, string>>({})
+  const [worktreeDiffs, setWorktreeDiffs] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -332,9 +338,9 @@ export default function App() {
   const groups = useMemo(
     () =>
       discussions.map((discussion) =>
-        discussionToGroup(discussion, discussion.id === activeGroupId ? inspection : null, mountedProjects, activeWorktrees),
+        discussionToGroup(discussion, discussion.id === activeGroupId ? inspection : null),
       ),
-    [discussions, activeGroupId, inspection, mountedProjects, activeWorktrees],
+    [discussions, activeGroupId, inspection],
   )
 
   const activeDiscussion = discussions.find((item) => item.id === activeGroupId) ?? null
@@ -399,6 +405,24 @@ export default function App() {
     }
     void inspectProject(activeDiscussion.projectPath).then(setInspection).catch(() => setInspection(null))
   }, [activeDiscussion?.id, activeDiscussion?.projectPath, activeDiscussion?.workWorktreePath, activeDiscussion?.status])
+
+  useEffect(() => {
+    if (!autoSyncWorktree || !activeDiscussion) return
+    const timer = window.setInterval(() => {
+      void inspectProject(activeDiscussion.projectPath).then(setInspection).catch(() => undefined)
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [autoSyncWorktree, activeDiscussion?.id, activeDiscussion?.projectPath])
+
+  useEffect(() => {
+    if (!contextOpen || !activeGroup) return
+    const paths = activeGroup.projects
+      .filter((project) => project.mounted && project.isGit)
+      .map((project) => project.activeWorktreeId)
+    void Promise.all(paths.map(async (path) => [path, await worktreeDiff(path)] as const))
+      .then((entries) => setWorktreeDiffs(Object.fromEntries(entries)))
+      .catch(() => undefined)
+  }, [contextOpen, activeGroup, inspection])
 
   useEffect(() => {
     streamRef.current?.scrollTo({ top: streamRef.current.scrollHeight })
@@ -992,17 +1016,37 @@ export default function App() {
           open={contextOpen}
           group={activeGroup}
           agents={agents}
+          worktreeDiffs={worktreeDiffs}
           onToggleProjectMount={(projectId) => {
-            setMountedProjects((prev) => ({ ...prev, [projectId]: !(prev[projectId] ?? true) }))
+            if (!activeDiscussion) return
+            const mounted = {
+              ...(activeDiscussion.mountedProjects ?? {}),
+              [projectId]: !(activeDiscussion.mountedProjects?.[projectId] ?? true),
+            }
+            void setDiscussionContext(activeDiscussion.id, mounted, activeDiscussion.selectedWorktrees ?? {})
+              .then((next) => setDiscussions((prev) => upsertDiscussion(prev, next)))
+              .catch((err) => setError(String(err)))
           }}
           onChangeWorktree={(projectId, worktreeId) => {
-            setActiveWorktrees((prev) => ({ ...prev, [projectId]: worktreeId }))
+            if (!activeDiscussion) return
+            const selected = { ...(activeDiscussion.selectedWorktrees ?? {}), [projectId]: worktreeId }
+            void setDiscussionContext(activeDiscussion.id, activeDiscussion.mountedProjects ?? {}, selected)
+              .then((next) => setDiscussions((prev) => upsertDiscussion(prev, next)))
+              .catch((err) => setError(String(err)))
           }}
           onAddWorktree={(projectId, branchName) => {
             void createWorktree(projectId, branchName)
-              .then(() => inspectProject(activeDiscussion?.projectPath ?? ''))
-              .then((next) => {
-                if (next) setInspection(next)
+              .then(async (created) => {
+                const nextInspection = await inspectProject(activeDiscussion?.projectPath ?? '')
+                setInspection(nextInspection)
+                if (!activeDiscussion) return
+                const selected = { ...(activeDiscussion.selectedWorktrees ?? {}), [projectId]: created.path }
+                const next = await setDiscussionContext(
+                  activeDiscussion.id,
+                  activeDiscussion.mountedProjects ?? {},
+                  selected,
+                )
+                setDiscussions((prev) => upsertDiscussion(prev, next))
               })
               .catch((err) => setError(String(err)))
           }}

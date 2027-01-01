@@ -11,7 +11,10 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 
 use crate::db::Database;
-use crate::models::{AgentInfo, AssignWorkRequest, Discussion, ProjectInspection, StartDiscussionRequest, WorktreeInfo};
+use crate::models::{
+    AgentInfo, AssignWorkRequest, Discussion, DiscussionContext, ProjectInspection, StartDiscussionRequest,
+    WorktreeInfo,
+};
 use crate::orchestrator::SharedDb;
 
 struct AppState {
@@ -140,6 +143,25 @@ fn create_worktree(project_path: String, branch: String) -> Result<WorktreeInfo,
 }
 
 #[tauri::command]
+fn worktree_diff(worktree_path: String) -> Result<String, String> {
+    adapters::worktree_diff(&worktree_path).map_err(Into::into)
+}
+
+#[tauri::command]
+async fn set_discussion_context(
+    state: State<'_, AppState>,
+    discussion_id: String,
+    context: DiscussionContext,
+) -> Result<Discussion, String> {
+    state
+        .db
+        .lock()
+        .await
+        .set_discussion_context(&discussion_id, &context)
+        .map_err(Into::into)
+}
+
+#[tauri::command]
 async fn assign_work(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -180,6 +202,8 @@ pub fn run() {
             send_human_message,
             adopt_proposal,
             create_worktree,
+            worktree_diff,
+            set_discussion_context,
             assign_work
         ])
         .run(tauri::generate_context!())
