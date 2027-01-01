@@ -131,6 +131,17 @@ impl Database {
         Ok(())
     }
 
+    pub fn add_human_message(&self, discussion_id: &str, content: &str) -> Result<Discussion> {
+        let text = content.trim();
+        if text.is_empty() {
+            return Err(SparkError::msg("消息不能为空"));
+        }
+        let discussion = self.get_discussion(discussion_id)?;
+        let round = discussion.turns.last().map(|turn| turn.round).unwrap_or(0);
+        self.add_turn(discussion_id, round, "human", text)?;
+        self.get_discussion(discussion_id)
+    }
+
     pub fn add_turn(&self, discussion_id: &str, round: i64, agent_id: &str, content: &str) -> Result<Turn> {
         let turn = Turn {
             id: Uuid::new_v4().to_string(),
@@ -248,5 +259,16 @@ mod tests {
         let proposal_id = db.get_discussion(&discussion.id).unwrap().proposals[0].id.clone();
         let closed = db.adopt(&discussion.id, &proposal_id).unwrap();
         assert_eq!(closed.status, "decided");
+    }
+
+    #[test]
+    fn stores_human_message() {
+        let db = Database::open_in_memory().unwrap();
+        let discussion = db
+            .create_discussion("/tmp/demo", "加导出", &["mock-alpha".into(), "mock-beta".into()])
+            .unwrap();
+        let updated = db.add_human_message(&discussion.id, "  先看导出入口  ").unwrap();
+        assert!(updated.turns.iter().any(|turn| turn.agent_id == "human" && turn.content == "先看导出入口"));
+        assert!(db.add_human_message(&discussion.id, "   ").is_err());
     }
 }

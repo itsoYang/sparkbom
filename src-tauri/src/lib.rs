@@ -57,6 +57,23 @@ async fn start_discussion(
 }
 
 #[tauri::command]
+async fn send_human_message(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    discussion_id: String,
+    content: String,
+) -> Result<Discussion, String> {
+    let discussion = state
+        .db
+        .lock()
+        .await
+        .add_human_message(&discussion_id, &content)
+        .map_err(|err| err.to_string())?;
+    let _ = app.emit("discussion-updated", &discussion);
+    Ok(discussion)
+}
+
+#[tauri::command]
 async fn adopt_proposal(
     state: State<'_, AppState>,
     discussion_id: String,
@@ -89,6 +106,7 @@ pub fn run() {
             pick_project_dir,
             list_discussions,
             start_discussion,
+            send_human_message,
             adopt_proposal
         ])
         .run(tauri::generate_context!())
