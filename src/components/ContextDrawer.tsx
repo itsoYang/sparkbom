@@ -59,7 +59,7 @@ export function ContextDrawer({
             <h3 className="text-[11.5px] font-medium text-muted">工作空间范围</h3>
             <span className="inline-flex items-center gap-1 rounded-full bg-sem-green-bg px-1.5 py-0.5 text-[10.5px] font-medium text-sem-green-fg">
               <Icon name="lock" size={10} />
-              只读共享
+              工作空间
             </span>
           </div>
           <div className="rounded-xl border border-line bg-card p-3">
@@ -179,14 +179,14 @@ export function ContextDrawer({
                             autoFocus
                             value={branchDraft}
                             onChange={(e) => setBranchDraft(e.target.value)}
-                            placeholder="分支名，如 feat/auth-v2"
+                            placeholder="分支名，如 sparkbom/work"
                             className="h-7 min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 font-mono text-[11px] text-ink outline-none placeholder:text-muted focus:border-focus-ring"
                           />
                           <button
                             type="submit"
                             className="h-7 shrink-0 rounded-md bg-action px-2 text-[11px] font-medium text-action-ink hover:bg-action-hover"
                           >
-                            挂载
+                            创建
                           </button>
                         </form>
                       )}
@@ -236,7 +236,7 @@ export function ContextDrawer({
                           onClick={() => onAdoptProposal(prop.id)}
                           className="text-[11px] font-medium text-secondary transition-colors hover:text-ink"
                         >
-                          采纳 →
+                          指定干活 →
                         </button>
                       )}
                     </div>

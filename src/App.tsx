@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  adoptProposal,
+  assignWork,
+  createWorktree,
   detectAgents,
   inspectProject,
   isTauri,
@@ -8,10 +9,11 @@ import {
   onDiscussionUpdated,
   pickProjectDir,
   sendHumanMessage,
+  setAgentPath,
   startDiscussion,
 } from './api'
+import { AssignWorkModal } from './components/AssignWorkModal'
 import { ContextDrawer } from './components/ContextDrawer'
-import { DecisionModal } from './components/DecisionModal'
 import { AgentAvatar, Icon } from './components/Icons'
 import { NewGroupModal } from './components/NewGroupModal'
 import { SettingsModal } from './components/SettingsModal'
@@ -20,7 +22,6 @@ import type {
   AgentCLI,
   AgentId,
   ChatMessage,
-  DecisionRecord,
   GroupChat,
   ProposalData,
   SettingsTab,
@@ -31,8 +32,10 @@ const STATUS_LABEL: Record<string, string> = {
   draft: '待开始',
   proposing: '独立发言',
   critiquing: '交叉挑错',
-  awaiting_decision: '等人收口',
-  decided: '已定案',
+  awaiting_decision: '讨论对齐',
+  decided: '已指定',
+  working: '干活中',
+  worked: '已开工',
   failed: '失败',
   replying: '回复中',
 }
@@ -119,7 +122,8 @@ function firstLine(text: string): string {
 function isFresherDiscussion(current: Discussion | undefined, next: Discussion): boolean {
   if (!current) return true
   if (next.turns.length !== current.turns.length) return next.turns.length > current.turns.length
-  const busy = (status: string) => status === 'draft' || status === 'proposing' || status === 'critiquing' || status === 'replying'
+  const busy = (status: string) =>
+    status === 'draft' || status === 'proposing' || status === 'critiquing' || status === 'replying' || status === 'working'
   return !(busy(next.status) && !busy(current.status))
 }
 
@@ -135,7 +139,7 @@ function toAgentCli(agent: AgentInfo, enabled: boolean): AgentCLI {
     id: meta?.uiId ?? 'codex',
     name: agent.name,
     cliName: meta?.cliName ?? agent.id,
-    binaryPath: agent.available ? agent.detail : '未检测到',
+    binaryPath: agent.binaryPath ?? (agent.available ? agent.detail : '未检测到'),
     version: '—',
     model: meta?.model ?? agent.id,
     status: agent.available ? 'ready' : 'offline',
@@ -143,10 +147,16 @@ function toAgentCli(agent: AgentInfo, enabled: boolean): AgentCLI {
     sandboxFlags: meta?.sandboxFlags ?? 'read-only',
     statusNote: agent.detail,
     specialty: meta?.specialty ?? '',
+    installHint: agent.installHint ?? '',
   }
 }
 
-function discussionToGroup(discussion: Discussion, inspection: ProjectInspection | null): GroupChat {
+function discussionToGroup(
+  discussion: Discussion,
+  inspection: ProjectInspection | null,
+  mountedProjects: Record<string, boolean>,
+  activeWorktrees: Record<string, string>,
+): GroupChat {
   const proposals = discussion.proposals
   const proposalByAgent = new Map(proposals.map((proposal, index) => [proposal.agentId, { proposal, index }]))
   const messages: ChatMessage[] = discussion.turns.map((turn, index) => {
@@ -205,33 +215,52 @@ function discussionToGroup(discussion: Discussion, inspection: ProjectInspection
   const adopted = proposals.find((proposal) => proposal.id === discussion.adoptedProposalId)
   const adoptedIndex = adopted ? proposals.findIndex((proposal) => proposal.id === adopted.id) : -1
   const projectName = folderName(discussion.projectPath)
-  const worktreeId = `${discussion.id}-wt`
+  const discovered = inspection?.projects?.length
+    ? inspection.projects
+    : [
+        {
+          name: projectName,
+          path: discussion.projectPath,
+          relativePath: '.',
+          isGit: Boolean(inspection?.isGit),
+          worktrees: [
+            {
+              path: discussion.projectPath,
+              branch: inspection?.isGit ? 'HEAD' : 'local',
+              head: inspection?.isGit ? 'HEAD' : '—',
+              isMain: true,
+            },
+          ],
+        },
+      ]
 
   return {
     id: discussion.id,
     title: discussion.topic,
     workspaceName: projectName,
     workspacePath: discussion.projectPath,
-    projects: [
-      {
-        projectId: discussion.id,
-        projectName,
-        relativePath: discussion.projectPath,
-        activeWorktreeId: worktreeId,
-        mounted: true,
-        worktrees: [
-          {
-            id: worktreeId,
-            name: inspection?.isGit ? '当前目录' : '本地目录',
-            branch: inspection?.isGit ? 'git' : 'local',
-            path: discussion.projectPath,
-            head: inspection?.isGit ? 'HEAD' : '—',
-            isMain: true,
-            dirtySummary: inspection?.entries.slice(0, 3).join(' · '),
-          },
-        ],
-      },
-    ],
+    projects: discovered.map((project) => {
+      const worktrees = project.worktrees.map((worktree) => ({
+        id: worktree.path,
+        name: worktree.isMain ? '主 Worktree' : worktree.branch,
+        branch: worktree.branch,
+        path: worktree.path,
+        head: worktree.head,
+        isMain: worktree.isMain,
+      }))
+      const fallbackWorktreeId = worktrees.find((item) => item.isMain)?.id ?? worktrees[0]?.id ?? project.path
+      return {
+        projectId: project.path,
+        projectName: project.name,
+        relativePath: project.relativePath,
+        isGit: project.isGit,
+        activeWorktreeId: discussion.workProjectPath === project.path && discussion.workWorktreePath
+          ? discussion.workWorktreePath
+          : (activeWorktrees[project.path] ?? fallbackWorktreeId),
+        mounted: mountedProjects[project.path] ?? true,
+        worktrees,
+      }
+    }),
     updatedAt: formatStamp(discussion.turns[discussion.turns.length - 1]?.createdAt ?? discussion.createdAt),
     participantIds: discussion.agentIds.map((id) => toUiAgentId(id)).filter((id): id is AgentId => Boolean(id)),
     messages,
@@ -244,6 +273,16 @@ function discussionToGroup(discussion: Discussion, inspection: ProjectInspection
           decidedAt: formatStamp(discussion.turns[discussion.turns.length - 1]?.createdAt ?? discussion.createdAt),
         }
       : undefined,
+    assignment:
+      discussion.assignedAgentId && discussion.workWorktreePath && discussion.workBranch
+        ? {
+            agentId: toUiAgentId(discussion.assignedAgentId) ?? 'codex',
+            agentName: detectedName(discussion.assignedAgentId),
+            projectPath: discussion.workProjectPath ?? discussion.projectPath,
+            worktreePath: discussion.workWorktreePath,
+            branch: discussion.workBranch,
+          }
+        : undefined,
   }
 }
 
@@ -268,10 +307,12 @@ export default function App() {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('agents')
   const [scanningAgents, setScanningAgents] = useState(false)
   const [newGroupOpen, setNewGroupOpen] = useState(false)
-  const [decisionOpen, setDecisionOpen] = useState(false)
-  const [preselectedProposalId, setPreselectedProposalId] = useState<string | null>(null)
+  const [assignOpen, setAssignOpen] = useState(false)
+  const [preselectedAgentId, setPreselectedAgentId] = useState<AgentId | null>(null)
   const [projectPath, setProjectPath] = useState('')
   const [projectInspection, setProjectInspection] = useState<ProjectInspection | null>(null)
+  const [mountedProjects, setMountedProjects] = useState<Record<string, boolean>>({})
+  const [activeWorktrees, setActiveWorktrees] = useState<Record<string, string>>({})
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -285,8 +326,11 @@ export default function App() {
   )
 
   const groups = useMemo(
-    () => discussions.map((discussion) => discussionToGroup(discussion, discussion.id === activeGroupId ? inspection : null)),
-    [discussions, activeGroupId, inspection],
+    () =>
+      discussions.map((discussion) =>
+        discussionToGroup(discussion, discussion.id === activeGroupId ? inspection : null, mountedProjects, activeWorktrees),
+      ),
+    [discussions, activeGroupId, inspection, mountedProjects, activeWorktrees],
   )
 
   const activeDiscussion = discussions.find((item) => item.id === activeGroupId) ?? null
@@ -312,7 +356,12 @@ export default function App() {
     activeDiscussion?.status === 'proposing' ||
     activeDiscussion?.status === 'critiquing' ||
     activeDiscussion?.status === 'draft' ||
-    activeDiscussion?.status === 'replying'
+    activeDiscussion?.status === 'replying' ||
+    activeDiscussion?.status === 'working'
+  const canAssignWork =
+    activeDiscussion?.status === 'awaiting_decision' ||
+    activeDiscussion?.status === 'decided' ||
+    activeDiscussion?.status === 'worked'
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -345,7 +394,7 @@ export default function App() {
       return
     }
     void inspectProject(activeDiscussion.projectPath).then(setInspection).catch(() => setInspection(null))
-  }, [activeDiscussion?.id, activeDiscussion?.projectPath])
+  }, [activeDiscussion?.id, activeDiscussion?.projectPath, activeDiscussion?.workWorktreePath, activeDiscussion?.status])
 
   useEffect(() => {
     streamRef.current?.scrollTo({ top: streamRef.current.scrollHeight })
@@ -377,11 +426,25 @@ export default function App() {
     setSettingsOpen(true)
   }
 
+  async function inspectWorkspace(path: string) {
+    const trimmed = path.trim()
+    setProjectPath(trimmed)
+    if (!trimmed) {
+      setProjectInspection(null)
+      return
+    }
+    try {
+      setProjectInspection(await inspectProject(trimmed))
+    } catch (err) {
+      setProjectInspection(null)
+      setError(String(err))
+    }
+  }
+
   async function chooseProject() {
     const path = await pickProjectDir()
     if (!path) return
-    setProjectPath(path)
-    setProjectInspection(await inspectProject(path))
+    await inspectWorkspace(path)
   }
 
   async function handleCreateGroup(payload: {
@@ -410,20 +473,22 @@ export default function App() {
     }
   }
 
-  async function handleDecisionSubmit(decision: DecisionRecord) {
+  async function handleAssignWork(payload: { agentId: AgentId; projectPath: string; branch: string }) {
     if (!activeDiscussion) return
-    const proposal = activeDiscussion.proposals.find((item) => item.id === decision.adoptedProposalId)
-    if (!proposal) {
-      setError('请选择一条 Agent 方案后再收口。')
-      return
-    }
     setBusy(true)
     setError(null)
     try {
-      const next = await adoptProposal(activeDiscussion.id, proposal.id)
+      const next = await assignWork(
+        activeDiscussion.id,
+        toBackendAgentId(payload.agentId),
+        payload.projectPath,
+        payload.branch,
+      )
       setDiscussions((prev) => upsertDiscussion(prev, next))
-      setDecisionOpen(false)
-      setPreselectedProposalId(null)
+      setAssignOpen(false)
+      setPreselectedAgentId(null)
+      setContextOpen(true)
+      void inspectProject(next.projectPath).then(setInspection).catch(() => undefined)
     } catch (err) {
       setError(String(err))
     } finally {
@@ -431,13 +496,13 @@ export default function App() {
     }
   }
 
-  const openDecisionFor = (proposalId: string | null = null) => {
-    if (!activeDiscussion || (activeDiscussion.status !== 'awaiting_decision' && activeDiscussion.status !== 'decided')) {
-      setError('交叉验证结束后才能收口。')
+  const openAssignFor = (agentId: AgentId | null = null) => {
+    if (!canAssignWork) {
+      setError('讨论对齐后才能指定 Agent 干活。')
       return
     }
-    setPreselectedProposalId(proposalId)
-    setDecisionOpen(true)
+    setPreselectedAgentId(agentId)
+    setAssignOpen(true)
   }
 
   const insertMention = (name: string) => {
@@ -465,7 +530,7 @@ export default function App() {
   }
 
   const getLastPreview = (group: GroupChat) => {
-    if (group.decision) return `你：${group.decision.adoptedLabel}`
+    if (group.assignment) return `${group.assignment.agentName} 在 ${group.assignment.branch} 干活`
     const last = group.messages[group.messages.length - 1]
     if (!last) return STATUS_LABEL[discussions.find((item) => item.id === group.id)?.status ?? ''] ?? '等待发起讨论'
     const who = last.sender === 'user' ? '你' : last.sender === 'hub' ? '系统' : (agents.find((agent) => agent.id === last.sender)?.name ?? last.sender)
@@ -543,7 +608,7 @@ export default function App() {
                     <Icon name="layers" size={11} className="opacity-75" />
                     <span className="truncate">{group.workspaceName}</span>
                   </span>
-                  {group.decision && <span className="shrink-0 font-medium text-sem-green-fg">已定案</span>}
+                  {group.assignment && <span className="shrink-0 font-medium text-sem-green-fg">已开工</span>}
                 </div>
               </button>
             )
@@ -603,11 +668,13 @@ export default function App() {
                   {activeGroup?.title ?? '选择或新建群聊'}
                 </h1>
                 <span
-                  title="只读共享：仅读取本地项目源码、目录结构与 Git 历史，不改代码"
+                  title={activeDiscussion?.status === 'working' || activeDiscussion?.status === 'worked'
+                    ? '指定 Agent 正在独立 Worktree 里干活'
+                    : '讨论阶段只读：读取工作空间里的项目、目录结构与 Git 历史'}
                   className="inline-flex shrink-0 items-center gap-1 rounded-full border border-sem-green-border bg-sem-green-bg px-2 py-0.5 text-[11px] font-medium text-sem-green-fg"
                 >
-                  <Icon name="lock" size={10.5} />
-                  只读
+                  <Icon name={activeDiscussion?.status === 'working' || activeDiscussion?.status === 'worked' ? 'worktree' : 'lock'} size={10.5} />
+                  {activeDiscussion?.status === 'working' ? '干活中' : activeDiscussion?.status === 'worked' ? '已开工' : '只读'}
                 </span>
               </div>
               {activeGroup && (
@@ -698,7 +765,7 @@ export default function App() {
           <div className="mx-auto max-w-[760px] space-y-5 px-4 py-6 sm:px-6">
             {!activeGroup && (
               <div className="rounded-2xl border border-line bg-card px-4 py-8 text-center text-[13px] text-secondary">
-                从左侧新建群聊，选择本地项目后开始只读讨论。
+                从左侧新建群聊，选择本地工作空间后开始讨论。讨论对齐后，指定 Agent 开 Worktree 干活。
               </div>
             )}
 
@@ -778,10 +845,10 @@ export default function App() {
                                   ) : (
                                     <button
                                       type="button"
-                                      onClick={() => openDecisionFor(msg.proposal!.id)}
+                                      onClick={() => openAssignFor(msg.sender === 'user' || msg.sender === 'hub' ? null : msg.sender)}
                                       className="rounded-md border border-line bg-card px-2 py-1 text-[11.5px] font-medium text-secondary transition-colors hover:border-line-strong hover:text-ink"
                                     >
-                                      采纳
+                                      指定干活
                                     </button>
                                   )}
                                 </div>
@@ -822,19 +889,19 @@ export default function App() {
               </div>
             )}
 
-            {activeGroup?.decision && (
+            {activeGroup?.assignment && (
               <div className="pt-1">
                 <article className="overflow-hidden rounded-2xl border border-sem-green-border bg-card">
                   <div className="flex items-center justify-between gap-3 border-b border-line bg-sem-green-bg/50 px-4 py-2.5">
                     <div className="flex items-center gap-2 text-[13px] font-semibold text-sem-green-fg">
-                      <Icon name="check" size={14} />
-                      <span>{activeGroup.decision.adoptedLabel}</span>
+                      <Icon name="worktree" size={14} />
+                      <span>
+                        已指定 {activeGroup.assignment.agentName} 在 {activeGroup.assignment.branch} 干活
+                      </span>
                     </div>
-                    <time className="text-[11.5px] text-muted tabular-nums">{activeGroup.decision.decidedAt}</time>
                   </div>
-                  <div className="flex items-center gap-1.5 px-4 py-3 text-[11.5px] text-muted">
-                    <Icon name="lock" size={11.5} />
-                    <span>仅记录讨论结论，本地项目未发生修改</span>
+                  <div className="px-4 py-3 font-mono text-[11.5px] text-muted">
+                    {activeGroup.assignment.worktreePath}
                   </div>
                 </article>
               </div>
@@ -869,7 +936,7 @@ export default function App() {
                   handleSend()
                 }
               }}
-              placeholder={discussing ? '群成员正在只读讨论，稍后再发…' : '围绕当前工作空间提问、让 Agent 交叉验证，或 @指定成员…'}
+              placeholder={discussing ? '群成员正在处理，稍后再发…' : '围绕当前工作空间提问、让 Agent 交叉验证，或 @指定成员…'}
               aria-label="输入群聊消息"
               disabled={!activeGroup || discussing}
               className="block max-h-32 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-muted"
@@ -890,10 +957,11 @@ export default function App() {
               <div className="flex shrink-0 items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => openDecisionFor(null)}
-                  className="hidden h-7 items-center rounded-lg px-2 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-hover hover:text-ink sm:inline-flex"
+                  onClick={() => openAssignFor(null)}
+                  disabled={!canAssignWork}
+                  className="hidden h-7 items-center rounded-lg px-2 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-hover hover:text-ink disabled:opacity-40 sm:inline-flex"
                 >
-                  {activeGroup?.decision ? '更新结论' : '记录结论'}
+                  {activeGroup?.assignment ? '再指定干活' : '指定 Agent 干活'}
                 </button>
                 <button
                   type="submit"
@@ -914,10 +982,24 @@ export default function App() {
           open={contextOpen}
           group={activeGroup}
           agents={agents}
-          onToggleProjectMount={() => undefined}
-          onChangeWorktree={() => undefined}
-          onAddWorktree={() => undefined}
-          onAdoptProposal={(proposalId) => openDecisionFor(proposalId)}
+          onToggleProjectMount={(projectId) => {
+            setMountedProjects((prev) => ({ ...prev, [projectId]: !(prev[projectId] ?? true) }))
+          }}
+          onChangeWorktree={(projectId, worktreeId) => {
+            setActiveWorktrees((prev) => ({ ...prev, [projectId]: worktreeId }))
+          }}
+          onAddWorktree={(projectId, branchName) => {
+            void createWorktree(projectId, branchName)
+              .then(() => inspectProject(activeDiscussion?.projectPath ?? ''))
+              .then((next) => {
+                if (next) setInspection(next)
+              })
+              .catch((err) => setError(String(err)))
+          }}
+          onAdoptProposal={(proposalId) => {
+            const proposal = activeDiscussion?.proposals.find((item) => item.id === proposalId)
+            openAssignFor(proposal ? toUiAgentId(proposal.agentId) : null)
+          }}
           onOpenAgentSettings={() => openSettings('agents')}
           onClose={() => setContextOpen(false)}
         />
@@ -937,7 +1019,11 @@ export default function App() {
           const backendId = toBackendAgentId(id)
           setEnabledAgents((prev) => ({ ...prev, [backendId]: !(prev[backendId] ?? true) }))
         }}
-        onUpdateAgentPath={() => void refreshAgents()}
+        onUpdateAgentPath={(id, path) => {
+          void setAgentPath(toBackendAgentId(id), path)
+            .then(setDetected)
+            .catch((err) => setError(String(err)))
+        }}
         onRescanAgents={() => void refreshAgents()}
         onReconnectAgent={() => void refreshAgents()}
         scanning={scanningAgents}
@@ -951,23 +1037,25 @@ export default function App() {
         inspection={projectInspection}
         busy={busy}
         onPickDirectory={() => void chooseProject()}
+        onPathChange={setProjectPath}
+        onInspectPath={() => void inspectWorkspace(projectPath)}
         onCreate={(payload) => void handleCreateGroup(payload)}
         onOpenAgentSettings={() => openSettings('agents')}
         onClose={() => setNewGroupOpen(false)}
       />
 
       {activeGroup && (
-        <DecisionModal
-          open={decisionOpen}
+        <AssignWorkModal
+          open={assignOpen}
           groupTitle={activeGroup.title}
-          messages={activeGroup.messages}
-          agents={agents}
-          existingDecision={activeGroup.decision}
-          preselectedProposalId={preselectedProposalId}
-          onSubmit={(decision) => void handleDecisionSubmit(decision)}
+          agents={groupAgents}
+          projects={activeGroup.projects}
+          busy={busy}
+          preselectedAgentId={preselectedAgentId}
+          onSubmit={(payload) => void handleAssignWork(payload)}
           onClose={() => {
-            setDecisionOpen(false)
-            setPreselectedProposalId(null)
+            setAssignOpen(false)
+            setPreselectedAgentId(null)
           }}
         />
       )}

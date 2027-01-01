@@ -7,6 +7,27 @@ pub struct AgentInfo {
     pub name: String,
     pub available: bool,
     pub detail: String,
+    pub binary_path: Option<String>,
+    pub install_hint: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeInfo {
+    pub path: String,
+    pub branch: String,
+    pub head: String,
+    pub is_main: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceProject {
+    pub name: String,
+    pub path: String,
+    pub relative_path: String,
+    pub is_git: bool,
+    pub worktrees: Vec<WorktreeInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,6 +38,7 @@ pub struct ProjectInspection {
     pub is_dir: bool,
     pub is_git: bool,
     pub entries: Vec<String>,
+    pub projects: Vec<WorkspaceProject>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +71,10 @@ pub struct Discussion {
     pub status: String,
     pub agent_ids: Vec<String>,
     pub adopted_proposal_id: Option<String>,
+    pub assigned_agent_id: Option<String>,
+    pub work_project_path: Option<String>,
+    pub work_worktree_path: Option<String>,
+    pub work_branch: Option<String>,
     pub error: Option<String>,
     pub created_at: String,
     pub turns: Vec<Turn>,
@@ -61,6 +87,15 @@ pub struct StartDiscussionRequest {
     pub project_path: String,
     pub topic: String,
     pub agent_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignWorkRequest {
+    pub discussion_id: String,
+    pub agent_id: String,
+    pub project_path: String,
+    pub branch: Option<String>,
 }
 
 pub fn agent_name(id: &str) -> &'static str {

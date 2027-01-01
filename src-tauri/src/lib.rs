@@ -11,7 +11,7 @@ use tauri_plugin_dialog::DialogExt;
 use tokio::sync::Mutex;
 
 use crate::db::Database;
-use crate::models::{AgentInfo, Discussion, ProjectInspection, StartDiscussionRequest};
+use crate::models::{AgentInfo, AssignWorkRequest, Discussion, ProjectInspection, StartDiscussionRequest, WorktreeInfo};
 use crate::orchestrator::SharedDb;
 
 struct AppState {
@@ -19,8 +19,42 @@ struct AppState {
 }
 
 #[tauri::command]
-fn detect_agents() -> Vec<AgentInfo> {
-    adapters::detect_agents()
+async fn detect_agents(state: State<'_, AppState>) -> Result<Vec<AgentInfo>, String> {
+    let paths = state.db.lock().await.cli_paths().map_err(|err| err.to_string())?;
+    adapters::set_cli_overrides(paths);
+    Ok(adapters::detect_agents())
+}
+
+#[tauri::command]
+async fn set_agent_path(
+    state: State<'_, AppState>,
+    agent_id: String,
+    path: String,
+) -> Result<Vec<AgentInfo>, String> {
+    if !matches!(agent_id.as_str(), "codex" | "grok" | "dsh") {
+        return Err("只能配置 Codex、Grok Build 或 DeepSeek Harness 的路径".into());
+    }
+    let trimmed = path.trim();
+    if !trimmed.is_empty() && !std::path::Path::new(trimmed).is_file() {
+        return Err(format!("找不到 CLI 文件：{trimmed}"));
+    }
+    #[cfg(unix)]
+    if !trimmed.is_empty() {
+        use std::os::unix::fs::PermissionsExt;
+        let executable = std::fs::metadata(trimmed)
+            .map(|meta| meta.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false);
+        if !executable {
+            return Err(format!("CLI 文件不可执行：{trimmed}"));
+        }
+    }
+    {
+        let db = state.db.lock().await;
+        db.set_cli_path(&agent_id, trimmed).map_err(|err| err.to_string())?;
+        let paths = db.cli_paths().map_err(|err| err.to_string())?;
+        adapters::set_cli_overrides(paths);
+    }
+    Ok(adapters::detect_agents())
 }
 
 #[tauri::command]
@@ -100,6 +134,26 @@ async fn adopt_proposal(
         .map_err(Into::into)
 }
 
+#[tauri::command]
+fn create_worktree(project_path: String, branch: String) -> Result<WorktreeInfo, String> {
+    adapters::create_worktree(&project_path, &branch).map_err(Into::into)
+}
+
+#[tauri::command]
+async fn assign_work(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    request: AssignWorkRequest,
+) -> Result<Discussion, String> {
+    let db = state.db.clone();
+    let handle = app.clone();
+    orchestrator::assign_work(db, request, move |discussion| {
+        let _ = handle.emit("discussion-updated", discussion);
+    })
+    .await
+    .map_err(Into::into)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -108,6 +162,9 @@ pub fn run() {
             let dir = app.path().app_data_dir().map_err(|err| err.to_string())?;
             std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
             let db = Database::open(&dir.join("sparkbom.sqlite")).map_err(|err| err.to_string())?;
+            if let Ok(paths) = db.cli_paths() {
+                adapters::set_cli_overrides(paths);
+            }
             app.manage(AppState {
                 db: Arc::new(Mutex::new(db)),
             });
@@ -115,12 +172,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             detect_agents,
+            set_agent_path,
             inspect_project,
             pick_project_dir,
             list_discussions,
             start_discussion,
             send_human_message,
-            adopt_proposal
+            adopt_proposal,
+            create_worktree,
+            assign_work
         ])
         .run(tauri::generate_context!())
         .expect("error while running SparkBom");

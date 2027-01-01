@@ -10,6 +10,8 @@ interface NewGroupModalProps {
   inspection: ProjectInspection | null
   busy: boolean
   onPickDirectory: () => void
+  onPathChange: (path: string) => void
+  onInspectPath: () => void
   onCreate: (payload: {
     title: string
     projectPath: string
@@ -27,6 +29,8 @@ export function NewGroupModal({
   inspection,
   busy,
   onPickDirectory,
+  onPathChange,
+  onInspectPath,
   onCreate,
   onOpenAgentSettings,
   onClose,
@@ -127,16 +131,40 @@ export function NewGroupModal({
               </button>
             </div>
             <div className="mt-1.5 rounded-xl border border-line bg-card p-3">
-              <div className="flex items-center gap-1.5 font-mono text-[12.5px] font-medium text-ink">
+              <label className="flex items-center gap-1.5 font-mono text-[12.5px] font-medium text-ink">
                 <Icon name="folder" size={13} className="text-muted" />
-                <span className="truncate">{projectPath || '尚未选择本地项目目录'}</span>
-              </div>
+                <input
+                  value={projectPath}
+                  onChange={(event) => onPathChange(event.target.value)}
+                  onBlur={onInspectPath}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      onInspectPath()
+                    }
+                  }}
+                  placeholder="选择目录，或粘贴本地工作空间路径"
+                  aria-label="本地工作空间路径"
+                  className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink outline-none placeholder:font-sans placeholder:text-muted"
+                />
+              </label>
               {inspection && (
                 <div className="mt-1.5 text-[11.5px] text-muted">
                   {inspection.isDir ? '目录可用' : '路径不可用'}
-                  {inspection.isGit ? ' · Git' : ''}
-                  {inspection.entries.length > 0 ? ` · ${inspection.entries.slice(0, 4).join(' ')}` : ''}
+                  {inspection.projects.length > 0 ? ` · ${inspection.projects.length} 个项目` : ''}
                 </div>
+              )}
+              {inspection && inspection.projects.length > 0 && (
+                <ul className="mt-2 space-y-1">
+                  {inspection.projects.map((project) => (
+                    <li key={project.path} className="flex items-center justify-between gap-2 font-mono text-[11.5px] text-secondary">
+                      <span className="truncate">{project.name}</span>
+                      <span className="shrink-0 text-muted">
+                        {project.worktrees.length} 个 Worktree
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
           </div>
@@ -190,7 +218,7 @@ export function NewGroupModal({
               rows={2}
               value={openingPrompt}
               onChange={(event) => setOpeningPrompt(event.target.value)}
-              placeholder="直接描述要探讨的改造想法，或让 Agent 围绕当前项目做交叉验证…"
+              placeholder="直接描述要探讨的改造想法，或让 Agent 围绕当前工作空间做交叉验证…"
               className="mt-1.5 w-full resize-none rounded-lg border border-line bg-card px-3 py-2 text-[12.5px] text-ink outline-none placeholder:text-muted focus:border-focus-ring"
             />
           </label>
@@ -199,7 +227,7 @@ export function NewGroupModal({
         <footer className="flex items-center justify-between border-t border-line bg-sidebar/60 px-5 py-3">
           <span className="flex items-center gap-1.5 text-[11.5px] text-muted">
             <Icon name="lock" size={13} />
-            只读挂载本地项目
+            只读挂载工作空间
           </span>
           <div className="flex items-center gap-2">
             <button

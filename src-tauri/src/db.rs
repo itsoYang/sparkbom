@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::error::{Result, SparkError};
 use crate::models::{Discussion, Proposal, Turn};
+use std::collections::HashMap;
 
 pub struct Database {
     conn: Connection,
@@ -61,8 +62,30 @@ impl Database {
                 content TEXT NOT NULL,
                 FOREIGN KEY(discussion_id) REFERENCES discussions(id)
             );
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             ",
         )?;
+        self.ensure_column("discussions", "assigned_agent_id", "TEXT")?;
+        self.ensure_column("discussions", "work_project_path", "TEXT")?;
+        self.ensure_column("discussions", "work_worktree_path", "TEXT")?;
+        self.ensure_column("discussions", "work_branch", "TEXT")?;
+        Ok(())
+    }
+
+    fn ensure_column(&self, table: &str, column: &str, decl: &str) -> Result<()> {
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let exists = stmt
+            .query_map([], |row| row.get::<_, String>(1))?
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .iter()
+            .any(|name| name == column);
+        if !exists {
+            self.conn
+                .execute(&format!("ALTER TABLE {table} ADD COLUMN {column} {decl}"), [])?;
+        }
         Ok(())
     }
 
@@ -74,7 +97,7 @@ impl Database {
              VALUES (?1, ?2, ?3, 'draft', ?4, ?5)",
             params![id, project_path, topic, serde_json::to_string(agent_ids)?, now],
         )?;
-        self.add_turn(&id, 0, "hub", "已打开讨论室。讨论期只读，不会改代码。")?;
+        self.add_turn(&id, 0, "hub", "已打开群聊。讨论期只读，不会改代码。")?;
         self.get_discussion(&id)
     }
 
@@ -90,7 +113,8 @@ impl Database {
         let row = self
             .conn
             .query_row(
-                "SELECT id, project_path, topic, status, agent_ids, adopted_proposal_id, error, created_at
+                "SELECT id, project_path, topic, status, agent_ids, adopted_proposal_id,
+                        assigned_agent_id, work_project_path, work_worktree_path, work_branch, error, created_at
                  FROM discussions WHERE id = ?1",
                 params![id],
                 |row| {
@@ -102,7 +126,11 @@ impl Database {
                         row.get::<_, String>(4)?,
                         row.get::<_, Option<String>>(5)?,
                         row.get::<_, Option<String>>(6)?,
-                        row.get::<_, String>(7)?,
+                        row.get::<_, Option<String>>(7)?,
+                        row.get::<_, Option<String>>(8)?,
+                        row.get::<_, Option<String>>(9)?,
+                        row.get::<_, Option<String>>(10)?,
+                        row.get::<_, String>(11)?,
                     ))
                 },
             )
@@ -116,11 +144,62 @@ impl Database {
             status: row.3,
             agent_ids: serde_json::from_str(&row.4)?,
             adopted_proposal_id: row.5,
-            error: row.6,
-            created_at: row.7,
+            assigned_agent_id: row.6,
+            work_project_path: row.7,
+            work_worktree_path: row.8,
+            work_branch: row.9,
+            error: row.10,
+            created_at: row.11,
             turns: self.list_turns(id)?,
             proposals: self.list_proposals(id)?,
         })
+    }
+
+    pub fn record_assignment(
+        &self,
+        discussion_id: &str,
+        agent_id: &str,
+        project_path: &str,
+        worktree_path: &str,
+        branch: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "UPDATE discussions
+             SET assigned_agent_id = ?1, work_project_path = ?2, work_worktree_path = ?3, work_branch = ?4
+             WHERE id = ?5",
+            params![agent_id, project_path, worktree_path, branch, discussion_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn cli_paths(&self) -> Result<HashMap<String, String>> {
+        let mut stmt = self.conn.prepare("SELECT key, value FROM settings WHERE key LIKE 'cli_path:%'")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut paths = HashMap::new();
+        for row in rows {
+            let (key, value) = row?;
+            if let Some(agent_id) = key.strip_prefix("cli_path:") {
+                paths.insert(agent_id.to_string(), value);
+            }
+        }
+        Ok(paths)
+    }
+
+    pub fn set_cli_path(&self, agent_id: &str, path: &str) -> Result<()> {
+        let key = format!("cli_path:{agent_id}");
+        let trimmed = path.trim();
+        if trimmed.is_empty() {
+            self.conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+            return Ok(());
+        }
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, trimmed],
+        )?;
+        Ok(())
     }
 
     pub fn set_status(&self, id: &str, status: &str, error: Option<&str>) -> Result<()> {
@@ -185,7 +264,7 @@ impl Database {
     pub fn adopt(&self, discussion_id: &str, proposal_id: &str) -> Result<Discussion> {
         let discussion = self.get_discussion(discussion_id)?;
         if discussion.status != "awaiting_decision" {
-            return Err(SparkError::msg("只有交叉验证结束后才能收口"));
+            return Err(SparkError::msg("讨论对齐后才能指定 Agent 干活"));
         }
         let proposal = discussion
             .proposals
@@ -259,6 +338,25 @@ mod tests {
         let proposal_id = db.get_discussion(&discussion.id).unwrap().proposals[0].id.clone();
         let closed = db.adopt(&discussion.id, &proposal_id).unwrap();
         assert_eq!(closed.status, "decided");
+    }
+
+    #[test]
+    fn stores_cli_path_and_assignment() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_cli_path("codex", " /tmp/codex ").unwrap();
+        assert_eq!(db.cli_paths().unwrap().get("codex").map(String::as_str), Some("/tmp/codex"));
+        db.set_cli_path("codex", "  ").unwrap();
+        assert!(db.cli_paths().unwrap().get("codex").is_none());
+
+        let discussion = db
+            .create_discussion("/tmp/demo", "加导出", &["mock-alpha".into(), "mock-beta".into()])
+            .unwrap();
+        db.record_assignment(&discussion.id, "mock-alpha", "/tmp/demo/api", "/tmp/demo/api-work", "sparkbom/work")
+            .unwrap();
+        let stored = db.get_discussion(&discussion.id).unwrap();
+        assert_eq!(stored.assigned_agent_id.as_deref(), Some("mock-alpha"));
+        assert_eq!(stored.work_worktree_path.as_deref(), Some("/tmp/demo/api-work"));
+        assert_eq!(stored.work_branch.as_deref(), Some("sparkbom/work"));
     }
 
     #[test]
