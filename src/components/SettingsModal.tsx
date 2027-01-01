@@ -148,7 +148,7 @@ export function SettingsModal({
               <div className="space-y-4">
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-[12.5px] text-secondary">
-                    当前 <span className="font-medium text-ink tabular-nums">{readyCount}/{agents.length}</span> 个本机编码 Agent 可用，默认注入只读沙箱参数。
+                    当前 <span className="font-medium text-ink tabular-nums">{readyCount}/{agents.length}</span> 个本机编码 Agent 可用。检测失败时，按下方安装说明安装，或手动指定已安装的 CLI 路径。
                   </p>
                   <button
                     type="button"
@@ -224,6 +224,12 @@ export function SettingsModal({
                             </button>
                           </div>
                         </div>
+
+                        {item.status !== 'ready' && item.installHint && (
+                          <pre className="mt-2.5 ml-9.5 whitespace-pre-wrap rounded-lg bg-surface-subtle px-2.5 py-2 font-mono text-[11px] leading-relaxed text-secondary">
+                            {item.installHint}
+                          </pre>
+                        )}
 
                         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pl-9.5 text-[11.5px]">
                           <code className="rounded bg-surface-subtle px-1.5 py-0.5 font-mono text-[11px] text-secondary">
@@ -396,9 +402,9 @@ export function SettingsModal({
                 <div className="flex items-start gap-3 rounded-xl border border-sem-green-border bg-sem-green-bg p-3.5">
                   <Icon name="lock" size={16} className="mt-0.5 text-sem-green-fg" />
                   <div>
-                    <div className="text-[13px] font-semibold text-sem-green-fg">强制只读协作模式已锁定</div>
+                    <div className="text-[13px] font-semibold text-sem-green-fg">讨论阶段保持只读</div>
                     <p className="mt-0.5 text-[12px] leading-relaxed text-sem-green-fg/85">
-                      SparkBom 专注于功能迭代前的方案推演与交叉验证。本阶段所有 Agent 均无权修改代码或执行写入类 Git 操作。
+                      群聊讨论和交叉验证期间，Agent 只读取工作空间。讨论对齐后，指定的 Agent 会在独立 Worktree 里干活。
                     </p>
                   </div>
                 </div>
@@ -413,12 +419,12 @@ export function SettingsModal({
                     <span className="font-medium text-sem-green-fg">允许</span>
                   </div>
                   <div className="flex items-center justify-between px-3.5 py-2.5">
-                    <span className="text-ink">写入、删除文件或应用代码补丁</span>
+                    <span className="text-ink">讨论阶段写入、删除文件或应用代码补丁</span>
                     <span className="text-muted">已禁止</span>
                   </div>
                   <div className="flex items-center justify-between px-3.5 py-2.5">
-                    <span className="text-ink">执行 git commit / checkout / 任意写副作用命令</span>
-                    <span className="text-muted">已禁止</span>
+                    <span className="text-ink">讨论对齐后，指定 Agent 开 Worktree 干活</span>
+                    <span className="font-medium text-sem-green-fg">允许</span>
                   </div>
                 </div>
               </div>

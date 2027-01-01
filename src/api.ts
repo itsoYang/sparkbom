@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import type { AgentInfo, Discussion, ProjectInspection } from "./types";
+import type { AgentInfo, Discussion, ProjectInspection, WorktreeInfo } from "./types";
 
 export function isTauri(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -8,6 +8,10 @@ export function isTauri(): boolean {
 
 export function detectAgents(): Promise<AgentInfo[]> {
   return invoke("detect_agents");
+}
+
+export function setAgentPath(agentId: string, path: string): Promise<AgentInfo[]> {
+  return invoke("set_agent_path", { agentId, path });
 }
 
 export function inspectProject(path: string): Promise<ProjectInspection> {
@@ -34,6 +38,21 @@ export function sendHumanMessage(discussionId: string, content: string): Promise
 
 export function adoptProposal(discussionId: string, proposalId: string): Promise<Discussion> {
   return invoke("adopt_proposal", { discussionId, proposalId });
+}
+
+export function createWorktree(projectPath: string, branch: string): Promise<WorktreeInfo> {
+  return invoke("create_worktree", { projectPath, branch });
+}
+
+export function assignWork(
+  discussionId: string,
+  agentId: string,
+  projectPath: string,
+  branch?: string,
+): Promise<Discussion> {
+  return invoke("assign_work", {
+    request: { discussionId, agentId, projectPath, branch: branch ?? null },
+  });
 }
 
 export function onDiscussionUpdated(handler: (discussion: Discussion) => void): Promise<UnlistenFn> {

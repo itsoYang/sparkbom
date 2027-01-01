@@ -3,6 +3,8 @@ export type AgentInfo = {
   name: string;
   available: boolean;
   detail: string;
+  binaryPath: string | null;
+  installHint: string;
 };
 
 export type WorktreeInfo = {
@@ -53,6 +55,10 @@ export type Discussion = {
   status: string;
   agentIds: string[];
   adoptedProposalId: string | null;
+  assignedAgentId: string | null;
+  workProjectPath: string | null;
+  workWorktreePath: string | null;
+  workBranch: string | null;
   error: string | null;
   createdAt: string;
   turns: Turn[];

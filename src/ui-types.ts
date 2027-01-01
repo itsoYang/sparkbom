@@ -17,6 +17,7 @@ export interface AgentCLI {
   latencyMs?: number
   statusNote: string
   specialty: string
+  installHint: string
 }
 
 export interface GitWorktree {
@@ -47,6 +48,7 @@ export interface MountedProjectScope {
   projectId: string
   projectName: string
   relativePath: string
+  isGit: boolean
   activeWorktreeId: string
   worktrees: GitWorktree[]
   mounted: boolean
@@ -114,6 +116,13 @@ export interface GroupChat {
   participantIds: AgentId[]
   messages: ChatMessage[]
   decision?: DecisionRecord
+  assignment?: {
+    agentId: AgentId
+    agentName: string
+    projectPath: string
+    worktreePath: string
+    branch: string
+  }
 }
 
 export type SettingsTab = 'agents' | 'appearance' | 'readonly'

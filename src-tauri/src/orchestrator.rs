@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
-use crate::adapters;
+use crate::adapters::{self, AgentMode};
 use crate::db::Database;
 use crate::error::{Result, SparkError};
-use crate::models::{agent_name, Discussion, Proposal, StartDiscussionRequest};
+use crate::models::{agent_name, AssignWorkRequest, Discussion, Proposal, StartDiscussionRequest};
 
 pub type SharedDb = Arc<Mutex<Database>>;
 
@@ -44,7 +44,7 @@ pub async fn reply_to_human(
         let db = db.lock().await;
         db.get_discussion(discussion_id)?
     };
-    if snapshot.status != "awaiting_decision" && snapshot.status != "decided" {
+    if snapshot.status != "awaiting_decision" && snapshot.status != "decided" && snapshot.status != "worked" {
         return Ok(snapshot);
     }
     let resume_status = snapshot.status.clone();
@@ -205,15 +205,128 @@ pub async fn run_rounds(
     {
         let db = db.lock().await;
         db.set_status(discussion_id, "awaiting_decision", None)?;
-        db.add_turn(discussion_id, 2, "hub", "交叉验证结束，请由人收口。")?;
+        db.add_turn(discussion_id, 2, "hub", "交叉验证结束，讨论已对齐，可以指定 Agent 开 Worktree 干活。")?;
     }
     emit(&db, discussion_id, on_update).await?;
     Ok(())
 }
 
+pub async fn assign_work(
+    db: SharedDb,
+    request: AssignWorkRequest,
+    on_update: impl Fn(&Discussion) + Send + Sync + 'static,
+) -> Result<Discussion> {
+    let snapshot = {
+        let db = db.lock().await;
+        db.get_discussion(&request.discussion_id)?
+    };
+    if snapshot.status != "awaiting_decision" && snapshot.status != "decided" && snapshot.status != "worked" {
+        return Err(SparkError::msg("讨论对齐后才能指定 Agent 干活"));
+    }
+    if !snapshot.agent_ids.iter().any(|id| id == &request.agent_id) {
+        return Err(SparkError::msg("只能指定本群里的 Agent"));
+    }
+    let inspection = adapters::inspect_project(&snapshot.project_path);
+    let project = inspection
+        .projects
+        .iter()
+        .find(|item| item.path == request.project_path)
+        .ok_or_else(|| SparkError::msg("请选择工作空间里的项目"))?;
+    if !project.is_git {
+        return Err(SparkError::msg("只有 Git 项目才能开 Worktree 干活"));
+    }
+    let branch = match request.branch.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+        Some(value) => adapters::sanitize_branch(value)?,
+        None => adapters::default_work_branch(&snapshot.topic),
+    };
+    let worktree = adapters::create_worktree(&project.path, &branch)?;
+    {
+        let db = db.lock().await;
+        db.record_assignment(
+            &snapshot.id,
+            &request.agent_id,
+            &project.path,
+            &worktree.path,
+            &worktree.branch,
+        )?;
+        db.set_status(&snapshot.id, "working", None)?;
+        db.add_turn(
+            &snapshot.id,
+            3,
+            "hub",
+            &format!(
+                "已指定 {} 在 {} 的 Worktree {} 干活。",
+                agent_name(&request.agent_id),
+                project.name,
+                worktree.branch
+            ),
+        )?;
+    }
+    emit(&db, &snapshot.id, &on_update).await?;
+
+    let discussion_id = snapshot.id.clone();
+    let agent_id = request.agent_id.clone();
+    let prompt = work_prompt(&snapshot, &project.name, &worktree.path, &worktree.branch);
+    let worktree_path = worktree.path.clone();
+    let work_db = db.clone();
+    tokio::spawn(async move {
+        let result = adapters::run_agent_mode(&agent_id, Path::new(&worktree_path), &prompt, AgentMode::Work).await;
+        let db = work_db.lock().await;
+        match result {
+            Ok(content) => {
+                let _ = db.add_turn(&discussion_id, 3, &agent_id, &content);
+                let _ = db.set_status(&discussion_id, "worked", None);
+                let _ = db.add_turn(&discussion_id, 3, "hub", "指定 Agent 已在 Worktree 完成这一轮干活。");
+            }
+            Err(err) => {
+                let _ = db.add_turn(
+                    &discussion_id,
+                    3,
+                    &agent_id,
+                    &format!("{} 未能完成干活：{err}", agent_name(&agent_id)),
+                );
+                let _ = db.set_status(&discussion_id, "awaiting_decision", Some(&err.to_string()));
+            }
+        }
+        if let Ok(updated) = db.get_discussion(&discussion_id) {
+            on_update(&updated);
+        }
+    });
+
+    let latest = {
+        let db = db.lock().await;
+        db.get_discussion(&snapshot.id)?
+    };
+    Ok(latest)
+}
+
+fn work_prompt(discussion: &Discussion, project_name: &str, worktree_path: &str, branch: &str) -> String {
+    let plans = discussion
+        .proposals
+        .iter()
+        .map(|item| format!("## {}\n{}", agent_name(&item.agent_id), item.content))
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let recent = discussion
+        .turns
+        .iter()
+        .rev()
+        .take(10)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|turn| format!("{}：{}", agent_name(&turn.agent_id), turn.content))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "你正在 SparkBom 群聊中被指定开 Worktree 干活。\n工作空间：{}\n项目：{project_name}\nWorktree：{worktree_path}\n分支：{branch}\n议题：{}\n已有方案：\n{plans}\n最近对话：\n{recent}\n请在这个 Worktree 里直接实现讨论对齐后的改动，并汇报做了什么。",
+        discussion.project_path, discussion.topic
+    )
+}
+
 fn proposal_prompt(topic: &str, project_path: &str) -> String {
     format!(
-        "你正在 SparkBom 讨论室中工作。这是只读讨论，禁止修改任何文件。\n工作区：{project_path}\n议题：{topic}\n请独立给出方案，包含目标、建议改动、风险和验证方式。"
+        "你正在 SparkBom 群聊中工作。这是只读讨论，禁止修改任何文件。\n工作空间：{project_path}\n议题：{topic}\n请独立给出方案，包含目标、建议改动、风险和验证方式。"
     )
 }
 
@@ -277,7 +390,7 @@ fn critique_prompt(topic: &str, project_path: &str, self_id: &str, proposals: &[
         .collect::<Vec<_>>()
         .join("\n\n");
     format!(
-        "你正在 SparkBom 讨论室中做交叉验证。这是只读讨论，禁止修改任何文件。\n工作区：{project_path}\n议题：{topic}\n其他方案：\n{others}\n请指出漏洞、遗漏和风险。"
+        "你正在 SparkBom 群聊中做交叉验证。这是只读讨论，禁止修改任何文件。\n工作空间：{project_path}\n议题：{topic}\n其他方案：\n{others}\n请指出漏洞、遗漏和风险。"
     )
 }
 
@@ -312,6 +425,41 @@ fn validate(request: &StartDiscussionRequest) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+fn init_git_project(project: &Path) {
+    std::fs::create_dir_all(project).unwrap();
+    assert!(std::process::Command::new("git")
+        .args(["init", "-b", "main"])
+        .current_dir(project)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    let _ = std::process::Command::new("git")
+        .args(["config", "user.email", "sparkbom@example.com"])
+        .current_dir(project)
+        .output();
+    let _ = std::process::Command::new("git")
+        .args(["config", "user.name", "SparkBom"])
+        .current_dir(project)
+        .output();
+    std::fs::write(project.join("README.md"), "fixture").unwrap();
+    assert!(std::process::Command::new("git")
+        .args(["add", "README.md"])
+        .current_dir(project)
+        .output()
+        .unwrap()
+        .status
+        .success());
+    assert!(std::process::Command::new("git")
+        .args(["commit", "-m", "init"])
+        .current_dir(project)
+        .output()
+        .unwrap()
+        .status
+        .success());
 }
 
 #[cfg(test)]
@@ -375,5 +523,84 @@ mod tests {
         let agents = vec!["mock-alpha".into(), "mock-beta".into()];
         assert_eq!(reply_targets("请 @Mock Alpha 先看", &agents), vec!["mock-alpha".to_string()]);
         assert_eq!(reply_targets("大家都看看", &agents), agents);
+    }
+
+    #[tokio::test]
+    async fn assigned_agent_opens_worktree_and_starts_work() {
+        let workspace = tempdir().unwrap();
+        let project = workspace.path().join("api");
+        init_git_project(&project);
+        fs::create_dir_all(workspace.path().join("web")).unwrap();
+        fs::write(workspace.path().join("web").join("package.json"), "{}").unwrap();
+
+        let db = Arc::new(Mutex::new(Database::open_in_memory().unwrap()));
+        let discussion = db
+            .lock()
+            .await
+            .create_discussion(
+                &workspace.path().display().to_string(),
+                "加导出",
+                &["mock-alpha".into(), "mock-beta".into()],
+            )
+            .unwrap();
+        run_rounds(db.clone(), &discussion.id, &|_| {}).await.unwrap();
+
+        let started = assign_work(
+            db.clone(),
+            AssignWorkRequest {
+                discussion_id: discussion.id.clone(),
+                agent_id: "mock-alpha".into(),
+                project_path: project.display().to_string(),
+                branch: Some("sparkbom/export".into()),
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.status, "working");
+        assert_eq!(started.assigned_agent_id.as_deref(), Some("mock-alpha"));
+
+        let mut finished = started;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            finished = db.lock().await.get_discussion(&discussion.id).unwrap();
+            if finished.status == "worked" {
+                break;
+            }
+        }
+        assert_eq!(finished.status, "worked");
+        let worktree = finished.work_worktree_path.clone().unwrap();
+        assert!(Path::new(&worktree).join("SPARKBOM_WORK.md").is_file());
+        assert!(finished.turns.iter().any(|turn| turn.agent_id == "mock-alpha" && turn.content.contains("开工")));
+    }
+
+    #[tokio::test]
+    async fn cannot_assign_work_before_discussion_aligns() {
+        let workspace = tempdir().unwrap();
+        let project = workspace.path().join("api");
+        init_git_project(&project);
+        let db = Arc::new(Mutex::new(Database::open_in_memory().unwrap()));
+        let discussion = db
+            .lock()
+            .await
+            .create_discussion(
+                &workspace.path().display().to_string(),
+                "加导出",
+                &["mock-alpha".into(), "mock-beta".into()],
+            )
+            .unwrap();
+        let err = assign_work(
+            db,
+            AssignWorkRequest {
+                discussion_id: discussion.id,
+                agent_id: "mock-alpha".into(),
+                project_path: project.display().to_string(),
+                branch: None,
+            },
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(err.to_string().contains("讨论对齐后"));
     }
 }
