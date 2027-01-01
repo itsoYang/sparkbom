@@ -34,6 +34,7 @@ const STATUS_LABEL: Record<string, string> = {
   awaiting_decision: '等人收口',
   decided: '已定案',
   failed: '失败',
+  replying: '回复中',
 }
 
 const AGENT_META: Record<string, { uiId: AgentId; cliName: string; model: string; specialty: string; sandboxFlags: string }> = {
@@ -294,7 +295,11 @@ export default function App() {
     [groupAgents],
   )
   const draft = activeGroup ? (drafts[activeGroup.id] ?? '') : ''
-  const discussing = activeDiscussion?.status === 'proposing' || activeDiscussion?.status === 'critiquing' || activeDiscussion?.status === 'draft'
+  const discussing =
+    activeDiscussion?.status === 'proposing' ||
+    activeDiscussion?.status === 'critiquing' ||
+    activeDiscussion?.status === 'draft' ||
+    activeDiscussion?.status === 'replying'
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -432,7 +437,7 @@ export default function App() {
 
   const handleSend = (event?: FormEvent) => {
     event?.preventDefault()
-    if (!activeDiscussion || !draft.trim() || busy) return
+    if (!activeDiscussion || !draft.trim() || busy || discussing) return
     const discussionId = activeDiscussion.id
     const content = draft.trim()
     setBusy(true)
@@ -851,8 +856,9 @@ export default function App() {
                   handleSend()
                 }
               }}
-              placeholder="围绕当前工作空间提问、让 Agent 交叉验证，或 @指定成员…"
+              placeholder={discussing ? '群成员正在只读讨论，稍后再发…' : '围绕当前工作空间提问、让 Agent 交叉验证，或 @指定成员…'}
               aria-label="输入群聊消息"
+              disabled={!activeGroup || discussing}
               className="block max-h-32 w-full resize-none bg-transparent px-4 pt-3 pb-1 text-[13.5px] leading-relaxed text-ink outline-none placeholder:text-muted"
             />
             <div className="flex items-center justify-between gap-2 px-3 pt-1 pb-2.5">
@@ -878,7 +884,7 @@ export default function App() {
                 </button>
                 <button
                   type="submit"
-                  disabled={!draft.trim()}
+                  disabled={!draft.trim() || discussing}
                   aria-label="发送消息"
                   className="inline-grid size-7.5 place-items-center rounded-lg bg-action text-action-ink transition-colors hover:bg-action-hover disabled:cursor-not-allowed disabled:opacity-30"
                 >

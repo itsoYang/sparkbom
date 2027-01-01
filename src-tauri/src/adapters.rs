@@ -129,7 +129,20 @@ fn command_for(agent_id: &str, project_path: &Path, prompt: &str) -> Result<(Pat
 fn run_mock(agent_id: &str, project_path: &Path, prompt: &str) -> String {
     let files = inspect_project(&project_path.display().to_string()).entries;
     let cited = files.first().cloned().unwrap_or_else(|| "README.md".into());
-    if prompt.contains("交叉验证") {
+    if prompt.contains("回复主持人") {
+        let question = prompt
+            .split("主持人刚说：")
+            .nth(1)
+            .and_then(|rest| rest.lines().next())
+            .unwrap_or("这个问题")
+            .trim();
+        format!(
+            "{} 回复：已只读核对 {}。关于「{}」，建议先确认入口和影响范围，再决定是否采纳现有方案。",
+            agent_name(agent_id),
+            cited,
+            question
+        )
+    } else if prompt.contains("交叉验证") {
         format!(
             "{} 挑错：其他方案如果没引用 {}，证据不足。讨论期必须保持只读。",
             agent_name(agent_id),
@@ -200,5 +213,10 @@ mod tests {
         assert!(text.contains("README.md"));
         let critique = run_agent("mock-beta", dir.path(), "交叉验证").await.unwrap();
         assert!(critique.contains("挑错"));
+        let reply = run_agent("mock-alpha", dir.path(), "回复主持人\n主持人刚说：先确认导出入口\n请作答")
+            .await
+            .unwrap();
+        assert!(reply.contains("导出入口"));
+        assert!(reply.contains("README.md"));
     }
 }
