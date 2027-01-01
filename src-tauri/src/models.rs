@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -77,10 +79,19 @@ pub struct Discussion {
     pub work_project_path: Option<String>,
     pub work_worktree_path: Option<String>,
     pub work_branch: Option<String>,
+    pub mounted_projects: HashMap<String, bool>,
+    pub selected_worktrees: HashMap<String, String>,
     pub error: Option<String>,
     pub created_at: String,
     pub turns: Vec<Turn>,
     pub proposals: Vec<Proposal>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionContext {
+    pub mounted_projects: HashMap<String, bool>,
+    pub selected_worktrees: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

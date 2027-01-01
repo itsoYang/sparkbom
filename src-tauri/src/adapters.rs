@@ -231,6 +231,60 @@ fn worktree_changes(worktree: &Path, project: &Path) -> (Option<String>, Vec<Str
     (summary, files)
 }
 
+pub fn worktree_diff(worktree_path: &str) -> Result<String> {
+    let worktree = PathBuf::from(worktree_path);
+    if !worktree.is_dir() || !is_git_root(&worktree) {
+        return Err(SparkError::msg("只有 Git Worktree 才能查看差异"));
+    }
+    let project = worktree.as_path();
+    let base = if git_ok(project, &["show-ref", "--verify", "--quiet", "refs/heads/main"]) {
+        "main"
+    } else {
+        "HEAD"
+    };
+    let committed = git_stdout(
+        &worktree,
+        &["diff", "--stat", "--patch", &format!("{base}...HEAD")],
+    );
+    let unstaged = git_stdout(&worktree, &["diff", "--stat", "--patch"]);
+    let staged = git_stdout(&worktree, &["diff", "--cached", "--stat", "--patch"]);
+    let untracked = git_stdout(&worktree, &["ls-files", "--others", "--exclude-standard"]);
+    let mut sections = Vec::new();
+    if !committed.trim().is_empty() {
+        sections.push(format!("相对 {base} 的提交差异\n{committed}"));
+    }
+    if !staged.trim().is_empty() {
+        sections.push(format!("已暂存改动\n{staged}"));
+    }
+    if !unstaged.trim().is_empty() {
+        sections.push(format!("未提交改动\n{unstaged}"));
+    }
+    if !untracked.trim().is_empty() {
+        sections.push(format!("未跟踪文件\n{untracked}"));
+    }
+    if sections.is_empty() {
+        return Ok("这个 Worktree 相对主分支没有改动。".into());
+    }
+    let mut text = sections.join("\n\n");
+    const LIMIT: usize = 12_000;
+    if text.len() > LIMIT {
+        text.truncate(LIMIT);
+        text.push_str("\n…差异过长，已截断。");
+    }
+    Ok(text)
+}
+
+fn git_stdout(worktree: &Path, args: &[&str]) -> String {
+    std::process::Command::new("git")
+        .args(args)
+        .current_dir(worktree)
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
 fn parse_worktrees(output: &str, project: &Path) -> Vec<WorktreeInfo> {
     let mut worktrees = Vec::new();
     let mut path = String::new();
@@ -780,6 +834,8 @@ mod tests {
             .unwrap();
         assert_eq!(feat.dirty_summary.as_deref(), Some("1 个改动"));
         assert!(feat.changed_files.iter().any(|item| item.contains("export.txt")));
+        let diff = worktree_diff(&extra.display().to_string()).unwrap();
+        assert!(diff.contains("export.txt"));
     }
 
     fn init_git_project(project: &Path) {

@@ -6,6 +6,7 @@ interface ContextDrawerProps {
   open: boolean
   group: GroupChat
   agents: AgentCLI[]
+  worktreeDiffs: Record<string, string>
   onToggleProjectMount: (projectId: string) => void
   onChangeWorktree: (projectId: string, worktreeId: string) => void
   onAddWorktree: (projectId: string, branchName: string) => void
@@ -18,6 +19,7 @@ export function ContextDrawer({
   open,
   group,
   agents,
+  worktreeDiffs,
   onToggleProjectMount,
   onChangeWorktree,
   onAddWorktree,
@@ -173,6 +175,11 @@ export function ContextDrawer({
                             </li>
                           ))}
                         </ul>
+                      )}
+                      {worktreeDiffs[activeWt.path] && (
+                        <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-subtle px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-secondary">
+                          {worktreeDiffs[activeWt.path]}
+                        </pre>
                       )}
 
                       {isAdding && (

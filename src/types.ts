@@ -61,6 +61,8 @@ export type Discussion = {
   workProjectPath: string | null;
   workWorktreePath: string | null;
   workBranch: string | null;
+  mountedProjects: Record<string, boolean>;
+  selectedWorktrees: Record<string, string>;
   error: string | null;
   createdAt: string;
   turns: Turn[];

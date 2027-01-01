@@ -72,6 +72,7 @@ impl Database {
         self.ensure_column("discussions", "work_project_path", "TEXT")?;
         self.ensure_column("discussions", "work_worktree_path", "TEXT")?;
         self.ensure_column("discussions", "work_branch", "TEXT")?;
+        self.ensure_column("discussions", "context_json", "TEXT")?;
         Ok(())
     }
 
@@ -114,7 +115,8 @@ impl Database {
             .conn
             .query_row(
                 "SELECT id, project_path, topic, status, agent_ids, adopted_proposal_id,
-                        assigned_agent_id, work_project_path, work_worktree_path, work_branch, error, created_at
+                        assigned_agent_id, work_project_path, work_worktree_path, work_branch, error, created_at,
+                        context_json
                  FROM discussions WHERE id = ?1",
                 params![id],
                 |row| {
@@ -131,6 +133,7 @@ impl Database {
                         row.get::<_, Option<String>>(9)?,
                         row.get::<_, Option<String>>(10)?,
                         row.get::<_, String>(11)?,
+                        row.get::<_, Option<String>>(12)?,
                     ))
                 },
             )
@@ -148,11 +151,26 @@ impl Database {
             work_project_path: row.7,
             work_worktree_path: row.8,
             work_branch: row.9,
+            mounted_projects: parse_context(row.12.as_deref()).mounted_projects,
+            selected_worktrees: parse_context(row.12.as_deref()).selected_worktrees,
             error: row.10,
             created_at: row.11,
             turns: self.list_turns(id)?,
             proposals: self.list_proposals(id)?,
         })
+    }
+
+    pub fn set_discussion_context(
+        &self,
+        discussion_id: &str,
+        context: &crate::models::DiscussionContext,
+    ) -> Result<Discussion> {
+        self.get_discussion(discussion_id)?;
+        self.conn.execute(
+            "UPDATE discussions SET context_json = ?1 WHERE id = ?2",
+            params![serde_json::to_string(context)?, discussion_id],
+        )?;
+        self.get_discussion(discussion_id)
     }
 
     pub fn record_assignment(
@@ -319,6 +337,11 @@ impl Database {
     }
 }
 
+fn parse_context(raw: Option<&str>) -> crate::models::DiscussionContext {
+    raw.and_then(|value| serde_json::from_str(value).ok())
+        .unwrap_or_default()
+}
+
 fn now() -> String {
     Utc::now().to_rfc3339()
 }
@@ -357,6 +380,19 @@ mod tests {
         assert_eq!(stored.assigned_agent_id.as_deref(), Some("mock-alpha"));
         assert_eq!(stored.work_worktree_path.as_deref(), Some("/tmp/demo/api-work"));
         assert_eq!(stored.work_branch.as_deref(), Some("sparkbom/work"));
+
+        let mut context = crate::models::DiscussionContext::default();
+        context.mounted_projects.insert("/tmp/demo/api".into(), true);
+        context.mounted_projects.insert("/tmp/demo/web".into(), false);
+        context
+            .selected_worktrees
+            .insert("/tmp/demo/api".into(), "/tmp/demo/api-feat".into());
+        let updated = db.set_discussion_context(&discussion.id, &context).unwrap();
+        assert_eq!(updated.mounted_projects.get("/tmp/demo/web"), Some(&false));
+        assert_eq!(
+            updated.selected_worktrees.get("/tmp/demo/api").map(String::as_str),
+            Some("/tmp/demo/api-feat")
+        );
     }
 
     #[test]
