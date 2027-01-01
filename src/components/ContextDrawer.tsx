@@ -126,18 +126,31 @@ export function ContextDrawer({
                           Worktree
                         </span>
                         <div className="flex items-center gap-1.5">
-                          <select
+                          <div
+                            role="listbox"
                             aria-label={`切换 ${proj.projectName} 的 Worktree`}
-                            value={proj.activeWorktreeId}
-                            onChange={(e) => onChangeWorktree(proj.projectId, e.target.value)}
-                            className="h-6.5 max-w-[155px] rounded-md border border-line bg-canvas px-1.5 font-mono text-[11px] text-ink outline-none focus:border-focus-ring"
+                            className="flex max-w-[170px] flex-wrap justify-end gap-1"
                           >
-                            {proj.worktrees.map((wt) => (
-                              <option key={wt.id} value={wt.id}>
-                                {wt.name}
-                              </option>
-                            ))}
-                          </select>
+                            {proj.worktrees.map((wt) => {
+                              const active = wt.id === proj.activeWorktreeId
+                              return (
+                                <button
+                                  key={wt.id}
+                                  type="button"
+                                  role="option"
+                                  aria-selected={active}
+                                  onClick={() => onChangeWorktree(proj.projectId, wt.id)}
+                                  className={`h-6.5 rounded-md border px-1.5 font-mono text-[11px] transition-colors ${
+                                    active
+                                      ? 'border-ink bg-surface-active text-ink'
+                                      : 'border-line bg-canvas text-muted hover:border-line-strong hover:text-ink'
+                                  }`}
+                                >
+                                  {wt.isMain ? 'main' : wt.branch}
+                                </button>
+                              )
+                            })}
+                          </div>
                           <button
                             type="button"
                             title="关联只读 Worktree"
