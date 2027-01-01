@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-prompt="${*: -1}"
-if [[ "$prompt" == *"交叉验证"* ]]; then
-  echo "Codex 挑错：方案需要补上回归验证，并且不要在讨论期改文件。"
-else
-  echo "Codex 方案：先做讨论室 MVP，只读接入本机 CLI，由人收口。"
-fi
