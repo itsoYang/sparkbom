@@ -116,6 +116,19 @@ function firstLine(text: string): string {
   return text.split('\n').map((line) => line.trim()).find(Boolean) ?? text
 }
 
+function isFresherDiscussion(current: Discussion | undefined, next: Discussion): boolean {
+  if (!current) return true
+  if (next.turns.length !== current.turns.length) return next.turns.length > current.turns.length
+  const busy = (status: string) => status === 'draft' || status === 'proposing' || status === 'critiquing' || status === 'replying'
+  return !(busy(next.status) && !busy(current.status))
+}
+
+function upsertDiscussion(prev: Discussion[], next: Discussion): Discussion[] {
+  const current = prev.find((item) => item.id === next.id)
+  if (!isFresherDiscussion(current, next)) return prev
+  return [next, ...prev.filter((item) => item.id !== next.id)]
+}
+
 function toAgentCli(agent: AgentInfo, enabled: boolean): AgentCLI {
   const meta = AGENT_META[agent.id]
   return {
@@ -318,7 +331,7 @@ export default function App() {
     })
     let unlisten: (() => void) | undefined
     void onDiscussionUpdated((next) => {
-      setDiscussions((prev) => [next, ...prev.filter((item) => item.id !== next.id)])
+      setDiscussions((prev) => upsertDiscussion(prev, next))
       setActiveGroupId((current) => current || next.id)
     }).then((fn) => {
       unlisten = fn
@@ -386,7 +399,7 @@ export default function App() {
         topic,
         payload.participantIds.map(toBackendAgentId),
       )
-      setDiscussions((prev) => [created, ...prev.filter((item) => item.id !== created.id)])
+      setDiscussions((prev) => upsertDiscussion(prev, created))
       setActiveGroupId(created.id)
       setNewGroupOpen(false)
       setMobileSidebarOpen(false)
@@ -408,7 +421,7 @@ export default function App() {
     setError(null)
     try {
       const next = await adoptProposal(activeDiscussion.id, proposal.id)
-      setDiscussions((prev) => [next, ...prev.filter((item) => item.id !== next.id)])
+      setDiscussions((prev) => upsertDiscussion(prev, next))
       setDecisionOpen(false)
       setPreselectedProposalId(null)
     } catch (err) {
@@ -444,7 +457,7 @@ export default function App() {
     setError(null)
     void sendHumanMessage(discussionId, content)
       .then((next) => {
-        setDiscussions((prev) => [next, ...prev.filter((item) => item.id !== next.id)])
+        setDiscussions((prev) => upsertDiscussion(prev, next))
         setDrafts((prev) => ({ ...prev, [discussionId]: '' }))
       })
       .catch((err) => setError(String(err)))

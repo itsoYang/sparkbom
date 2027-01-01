@@ -55,20 +55,21 @@ pub async fn reply_to_human(
         db.set_status(discussion_id, "replying", None)?;
     }
     emit(&db, discussion_id, &on_update).await?;
-    let started = {
-        let db = db.lock().await;
-        db.get_discussion(discussion_id)?
-    };
+    let reply_db = db.clone();
     tokio::spawn(async move {
-        if let Err(err) = run_replies(db.clone(), &id, &message, &resume_status, &on_update).await {
-            let db = db.lock().await;
+        if let Err(err) = run_replies(reply_db.clone(), &id, &message, &resume_status, &on_update).await {
+            let db = reply_db.lock().await;
             let _ = db.set_status(&id, &resume_status, Some(&err.to_string()));
             if let Ok(failed) = db.get_discussion(&id) {
                 on_update(&failed);
             }
         }
     });
-    Ok(started)
+    let latest = {
+        let db = db.lock().await;
+        db.get_discussion(discussion_id)?
+    };
+    Ok(latest)
 }
 
 pub async fn run_replies(
