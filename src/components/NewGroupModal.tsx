@@ -10,6 +10,8 @@ interface NewGroupModalProps {
   inspection: ProjectInspection | null
   busy: boolean
   onPickDirectory: () => void
+  onPathChange: (path: string) => void
+  onInspectPath: () => void
   onCreate: (payload: {
     title: string
     projectPath: string
@@ -27,6 +29,8 @@ export function NewGroupModal({
   inspection,
   busy,
   onPickDirectory,
+  onPathChange,
+  onInspectPath,
   onCreate,
   onOpenAgentSettings,
   onClose,
@@ -127,10 +131,23 @@ export function NewGroupModal({
               </button>
             </div>
             <div className="mt-1.5 rounded-xl border border-line bg-card p-3">
-              <div className="flex items-center gap-1.5 font-mono text-[12.5px] font-medium text-ink">
+              <label className="flex items-center gap-1.5 font-mono text-[12.5px] font-medium text-ink">
                 <Icon name="folder" size={13} className="text-muted" />
-                <span className="truncate">{projectPath || '尚未选择本地工作空间目录'}</span>
-              </div>
+                <input
+                  value={projectPath}
+                  onChange={(event) => onPathChange(event.target.value)}
+                  onBlur={onInspectPath}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      onInspectPath()
+                    }
+                  }}
+                  placeholder="选择目录，或粘贴本地工作空间路径"
+                  aria-label="本地工作空间路径"
+                  className="min-w-0 flex-1 bg-transparent text-[12.5px] text-ink outline-none placeholder:font-sans placeholder:text-muted"
+                />
+              </label>
               {inspection && (
                 <div className="mt-1.5 text-[11.5px] text-muted">
                   {inspection.isDir ? '目录可用' : '路径不可用'}

@@ -403,11 +403,25 @@ export default function App() {
     setSettingsOpen(true)
   }
 
+  async function inspectWorkspace(path: string) {
+    const trimmed = path.trim()
+    setProjectPath(trimmed)
+    if (!trimmed) {
+      setProjectInspection(null)
+      return
+    }
+    try {
+      setProjectInspection(await inspectProject(trimmed))
+    } catch (err) {
+      setProjectInspection(null)
+      setError(String(err))
+    }
+  }
+
   async function chooseProject() {
     const path = await pickProjectDir()
     if (!path) return
-    setProjectPath(path)
-    setProjectInspection(await inspectProject(path))
+    await inspectWorkspace(path)
   }
 
   async function handleCreateGroup(payload: {
@@ -981,6 +995,8 @@ export default function App() {
         inspection={projectInspection}
         busy={busy}
         onPickDirectory={() => void chooseProject()}
+        onPathChange={setProjectPath}
+        onInspectPath={() => void inspectWorkspace(projectPath)}
         onCreate={(payload) => void handleCreateGroup(payload)}
         onOpenAgentSettings={() => openSettings('agents')}
         onClose={() => setNewGroupOpen(false)}

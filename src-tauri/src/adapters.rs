@@ -394,6 +394,57 @@ mod tests {
     }
 
     #[test]
+    fn skips_linked_worktree_folders_when_discovering_projects() {
+        let workspace = tempdir().unwrap();
+        let project = workspace.path().join("api");
+        fs::create_dir_all(&project).unwrap();
+        let init = std::process::Command::new("git")
+            .args(["init", "-b", "main"])
+            .current_dir(&project)
+            .output()
+            .unwrap();
+        assert!(init.status.success());
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.email", "sparkbom@example.com"])
+            .current_dir(&project)
+            .output();
+        let _ = std::process::Command::new("git")
+            .args(["config", "user.name", "SparkBom"])
+            .current_dir(&project)
+            .output();
+        fs::write(project.join("README.md"), "api").unwrap();
+        assert!(std::process::Command::new("git")
+            .args(["add", "README.md"])
+            .current_dir(&project)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        assert!(std::process::Command::new("git")
+            .args(["commit", "-m", "init"])
+            .current_dir(&project)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        let extra = workspace.path().join("api-feat");
+        assert!(std::process::Command::new("git")
+            .args(["worktree", "add", extra.to_str().unwrap(), "-b", "feat"])
+            .current_dir(&project)
+            .output()
+            .unwrap()
+            .status
+            .success());
+        fs::create_dir_all(workspace.path().join("web")).unwrap();
+        fs::write(workspace.path().join("web").join("package.json"), "{}").unwrap();
+
+        let inspection = inspect_project(&workspace.path().display().to_string());
+        let names = inspection.projects.iter().map(|item| item.name.as_str()).collect::<Vec<_>>();
+        assert_eq!(names, vec!["api", "web"]);
+        assert_eq!(inspection.projects[0].worktrees.len(), 2);
+    }
+
+    #[test]
     fn lists_git_worktrees_for_a_project() {
         let workspace = tempdir().unwrap();
         let project = workspace.path().join("app");
