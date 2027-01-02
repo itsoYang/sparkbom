@@ -14,6 +14,30 @@ export function setAgentPath(agentId: string, path: string): Promise<AgentInfo[]
   return invoke("set_agent_path", { agentId, path });
 }
 
+export function startAgentLogin(agentId: string): Promise<string> {
+  return invoke("start_agent_login", { agentId });
+}
+
+export function disabledAgents(): Promise<string[]> {
+  return invoke("disabled_agents");
+}
+
+export function setAgentEnabled(agentId: string, enabled: boolean): Promise<string[]> {
+  return invoke("set_agent_enabled", { agentId, enabled });
+}
+
+export function openPath(path: string): Promise<void> {
+  return invoke("open_path", { path });
+}
+
+export function stopDiscussion(discussionId: string): Promise<Discussion> {
+  return invoke("stop_discussion", { discussionId });
+}
+
+export function retryDiscussion(discussionId: string): Promise<Discussion> {
+  return invoke("retry_discussion", { discussionId });
+}
+
 export function inspectProject(path: string): Promise<ProjectInspection> {
   return invoke("inspect_project", { path });
 }
@@ -64,9 +88,18 @@ export function assignWork(
   agentId: string,
   projectPath: string,
   branch?: string,
+  useCurrentWorktree = false,
+  worktreePath?: string,
 ): Promise<Discussion> {
   return invoke("assign_work", {
-    request: { discussionId, agentId, projectPath, branch: branch ?? null },
+    request: {
+      discussionId,
+      agentId,
+      projectPath,
+      branch: branch ?? null,
+      useCurrentWorktree,
+      worktreePath: worktreePath ?? null,
+    },
   });
 }
 

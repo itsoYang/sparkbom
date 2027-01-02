@@ -9,7 +9,13 @@ interface AssignWorkModalProps {
   projects: MountedProjectScope[]
   busy: boolean
   preselectedAgentId?: AgentId | null
-  onSubmit: (payload: { agentId: AgentId; projectPath: string; branch: string }) => void
+  onSubmit: (payload: {
+    agentId: AgentId
+    projectPath: string
+    branch: string
+    useCurrentWorktree: boolean
+    worktreePath?: string
+  }) => void
   onClose: () => void
 }
 
@@ -28,6 +34,7 @@ export function AssignWorkModal({
   const [agentId, setAgentId] = useState<AgentId | ''>('')
   const [projectPath, setProjectPath] = useState('')
   const [branch, setBranch] = useState('sparkbom/work')
+  const [useCurrentWorktree, setUseCurrentWorktree] = useState(true)
 
   useEffect(() => {
     if (!open) return
@@ -37,6 +44,7 @@ export function AssignWorkModal({
     setAgentId(nextAgent)
     setProjectPath(gitProjects[0]?.projectId ?? '')
     setBranch('sparkbom/work')
+    setUseCurrentWorktree(true)
   }, [open, preselectedAgentId])
 
   useEffect(() => {
@@ -50,12 +58,20 @@ export function AssignWorkModal({
 
   if (!open) return null
 
-  const canSubmit = Boolean(agentId && projectPath && branch.trim() && !busy)
+  const selectedProject = gitProjects.find((project) => project.projectId === projectPath)
+  const currentWorktree = selectedProject?.worktrees.find((item) => item.id === selectedProject.activeWorktreeId)
+  const canSubmit = Boolean(agentId && projectPath && (useCurrentWorktree || branch.trim()) && !busy)
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
     if (!canSubmit || !agentId) return
-    onSubmit({ agentId, projectPath, branch: branch.trim() })
+    onSubmit({
+      agentId,
+      projectPath,
+      branch: branch.trim(),
+      useCurrentWorktree,
+      worktreePath: currentWorktree?.path,
+    })
   }
 
   return (
@@ -86,7 +102,7 @@ export function AssignWorkModal({
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           <p className="text-[12.5px] text-secondary">
-            「<span className="font-medium text-ink">{groupTitle}</span>」讨论对齐后，指定一个 Agent，直接开 Worktree 干活。
+            「<span className="font-medium text-ink">{groupTitle}</span>」讨论对齐后，指定一个 Agent 干活。可以在当前选中的 Worktree 里干，也可以新开一个。
           </p>
 
           <fieldset className="space-y-2">
@@ -135,6 +151,28 @@ export function AssignWorkModal({
             )}
           </label>
 
+          <fieldset className="space-y-2">
+            <legend className="mb-1.5 text-[12px] font-medium text-muted">干活位置</legend>
+            <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink">
+              <input
+                type="radio"
+                checked={useCurrentWorktree}
+                onChange={() => setUseCurrentWorktree(true)}
+              />
+              在当前选中的 Worktree 干活
+              {currentWorktree && <span className="font-mono text-[12px] text-muted">{currentWorktree.branch}</span>}
+            </label>
+            <label className="flex cursor-pointer items-center gap-2 text-[13px] text-ink">
+              <input
+                type="radio"
+                checked={!useCurrentWorktree}
+                onChange={() => setUseCurrentWorktree(false)}
+              />
+              新开一个 Worktree
+            </label>
+          </fieldset>
+
+          {!useCurrentWorktree && (
           <label className="block">
             <span className="text-[12px] font-medium text-muted">Worktree 分支</span>
             <input
@@ -144,10 +182,11 @@ export function AssignWorkModal({
               className="mt-1.5 h-9 w-full rounded-lg border border-line bg-card px-3 font-mono text-[13px] text-ink outline-none placeholder:text-muted focus:border-focus-ring"
             />
           </label>
+          )}
         </div>
 
         <footer className="flex items-center justify-between border-t border-line bg-sidebar/60 px-5 py-3">
-          <span className="text-[11.5px] text-muted">讨论阶段只读，干活发生在新的 Worktree</span>
+          <span className="text-[11.5px] text-muted">讨论阶段只读，干活发生在指定的 Worktree</span>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -161,7 +200,7 @@ export function AssignWorkModal({
               disabled={!canSubmit || gitProjects.length === 0}
               className="h-8 rounded-lg bg-action px-3.5 text-[12.5px] font-medium text-action-ink transition-colors hover:bg-action-hover disabled:opacity-40"
             >
-              {busy ? '正在开工…' : '开 Worktree 干活'}
+              {busy ? '正在开工…' : '开始干活'}
             </button>
           </div>
         </footer>

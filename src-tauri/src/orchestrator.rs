@@ -306,11 +306,32 @@ pub async fn assign_work(
     if !project.is_git {
         return Err(SparkError::msg("只有 Git 项目才能开 Worktree 干活"));
     }
-    let branch = match request.branch.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
-        Some(value) => adapters::sanitize_branch(value)?,
-        None => adapters::default_work_branch(&snapshot.topic),
+    let worktree = if request.use_current_worktree {
+        let selected = request
+            .worktree_path
+            .clone()
+            .or_else(|| snapshot.selected_worktrees.get(&project.path).cloned())
+            .or_else(|| {
+                project
+                    .worktrees
+                    .iter()
+                    .find(|item| item.is_main)
+                    .map(|item| item.path.clone())
+            })
+            .ok_or_else(|| SparkError::msg("请选择要干活的 Worktree"))?;
+        project
+            .worktrees
+            .iter()
+            .find(|item| item.path == selected)
+            .cloned()
+            .ok_or_else(|| SparkError::msg("当前选中的 Worktree 不存在"))?
+    } else {
+        let branch = match request.branch.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+            Some(value) => adapters::sanitize_branch(value)?,
+            None => adapters::default_work_branch(&snapshot.topic),
+        };
+        adapters::create_worktree(&project.path, &branch)?
     };
-    let worktree = adapters::create_worktree(&project.path, &branch)?;
     {
         let db = db.lock().await;
         db.record_assignment(
@@ -412,8 +433,9 @@ pub fn workspace_brief(discussion: &Discussion) -> String {
     let projects = inspection
         .projects
         .iter()
-        .filter(|project| discussion.mounted_projects.get(&project.path).copied().unwrap_or(true))
         .map(|project| {
+            let mounted = discussion.mounted_projects.get(&project.path).copied().unwrap_or(true);
+            let focus = if mounted { "本次关注" } else { "未挂载，仍可读取" };
             let selected = discussion
                 .selected_worktrees
                 .get(&project.path)
@@ -443,32 +465,21 @@ pub fn workspace_brief(discussion: &Discussion) -> String {
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| "无".into());
             format!(
-                "- {} · 当前 Worktree：{selected} · 分支 {branch} · {dirty} · 改动文件：{files}",
+                "- {} · {focus} · 当前 Worktree：{selected} · 分支 {branch} · {dirty} · 改动文件：{files}",
                 project.name
             )
         })
         .collect::<Vec<_>>()
         .join("\n");
-    let skipped = inspection
-        .projects
-        .iter()
-        .filter(|project| discussion.mounted_projects.get(&project.path) == Some(&false))
-        .map(|project| project.name.clone())
-        .collect::<Vec<_>>();
-    let skipped_line = if skipped.is_empty() {
-        String::new()
-    } else {
-        format!("\n未挂载项目：{}", skipped.join("、"))
-    };
     format!(
-        "工作空间：{}\n当前讨论上下文：\n{projects}{skipped_line}",
+        "工作空间：{}\n讨论可读整个工作空间。当前关注点：\n{projects}",
         discussion.project_path
     )
 }
 
 fn proposal_prompt(discussion: &Discussion) -> String {
     format!(
-        "你正在 SparkBom 群聊中工作。这是只读讨论，禁止修改任何文件。\n{}\n议题：{}\n请只读取当前挂载项目及其选中的 Worktree，独立给出方案，包含目标、建议改动、风险和验证方式。",
+        "你正在 SparkBom 群聊中工作。这是只读讨论，禁止修改任何文件。你可以读取整个工作空间。\n{}\n议题：{}\n请独立给出方案，包含目标、建议改动、风险和验证方式。",
         workspace_brief(discussion),
         discussion.topic
     )
@@ -527,6 +538,8 @@ fn message_mentions(human_message: &str, agent_id: &str) -> bool {
         "codex" => &["@Codex", "@codex"],
         "grok" => &["@Grok Build", "@Grok", "@grok"],
         "dsh" => &["@DeepSeek Harness", "@DeepSeek", "@deepseek", "@dsh"],
+        "claude" => &["@Claude Code", "@Claude", "@claude"],
+        "gemini" => &["@Gemini CLI", "@Gemini", "@gemini"],
         "mock-alpha" => &["@Mock Alpha", "@mock-alpha"],
         "mock-beta" => &["@Mock Beta", "@mock-beta"],
         _ => &[],
@@ -706,6 +719,8 @@ mod tests {
                 agent_id: "mock-alpha".into(),
                 project_path: project.display().to_string(),
                 branch: Some("sparkbom/export".into()),
+                use_current_worktree: false,
+                worktree_path: None,
             },
             |_| {},
         )
@@ -795,8 +810,52 @@ mod tests {
         let brief = workspace_brief(&discussion);
         assert!(brief.contains(&feat.display().to_string()));
         assert!(brief.contains("分支 feat"));
-        assert!(brief.contains("未挂载项目：web"));
-        assert!(!brief.contains("当前 Worktree：") || brief.contains("api"));
+        assert!(brief.contains("讨论可读整个工作空间"));
+        assert!(brief.contains("未挂载，仍可读取"));
+        assert!(brief.contains("web"));
+    }
+
+    #[tokio::test]
+    async fn assigned_agent_can_work_in_current_worktree() {
+        let workspace = tempdir().unwrap();
+        let project = workspace.path().join("api");
+        init_git_project(&project);
+        let db = Arc::new(Mutex::new(Database::open_in_memory().unwrap()));
+        let discussion = db
+            .lock()
+            .await
+            .create_discussion(
+                &workspace.path().display().to_string(),
+                "加导出",
+                &["mock-alpha".into(), "mock-beta".into()],
+            )
+            .unwrap();
+        run_rounds(db.clone(), &discussion.id, &|_| {}).await.unwrap();
+        let started = assign_work(
+            db.clone(),
+            AssignWorkRequest {
+                discussion_id: discussion.id.clone(),
+                agent_id: "mock-alpha".into(),
+                project_path: project.display().to_string(),
+                branch: None,
+                use_current_worktree: true,
+                worktree_path: Some(project.display().to_string()),
+            },
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(started.work_worktree_path.as_deref(), Some(project.to_str().unwrap()));
+        let mut finished = started;
+        for _ in 0..40 {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            finished = db.lock().await.get_discussion(&discussion.id).unwrap();
+            if finished.status == "worked" {
+                break;
+            }
+        }
+        assert_eq!(finished.status, "worked");
+        assert!(project.join("SPARKBOM_WORK.md").is_file());
     }
 
     #[tokio::test]
@@ -821,6 +880,8 @@ mod tests {
                 agent_id: "mock-alpha".into(),
                 project_path: project.display().to_string(),
                 branch: None,
+                use_current_worktree: false,
+                worktree_path: None,
             },
             |_| {},
         )

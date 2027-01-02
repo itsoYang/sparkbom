@@ -1,6 +1,6 @@
 export type ThemeMode = 'system' | 'light' | 'dark'
 
-export type AgentId = 'codex' | 'grok' | 'deepseek' | 'claude' | 'mock-alpha' | 'mock-beta'
+export type AgentId = 'codex' | 'grok' | 'deepseek' | 'claude' | 'gemini' | 'mock-alpha' | 'mock-beta'
 
 export type AgentStatus = 'ready' | 'offline' | 'auth_required'
 

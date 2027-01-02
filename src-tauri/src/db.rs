@@ -205,6 +205,33 @@ impl Database {
         Ok(paths)
     }
 
+    pub fn enabled_agents(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare("SELECT key, value FROM settings WHERE key LIKE 'enabled:%'")?;
+        let rows = stmt.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut disabled = Vec::new();
+        for row in rows {
+            let (key, value) = row?;
+            if value == "0" {
+                if let Some(agent_id) = key.strip_prefix("enabled:") {
+                    disabled.push(agent_id.to_string());
+                }
+            }
+        }
+        Ok(disabled)
+    }
+
+    pub fn set_agent_enabled(&self, agent_id: &str, enabled: bool) -> Result<()> {
+        let key = format!("enabled:{agent_id}");
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, if enabled { "1" } else { "0" }],
+        )?;
+        Ok(())
+    }
+
     pub fn set_cli_path(&self, agent_id: &str, path: &str) -> Result<()> {
         let key = format!("cli_path:{agent_id}");
         let trimmed = path.trim();
