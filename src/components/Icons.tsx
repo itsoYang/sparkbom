@@ -184,6 +184,11 @@ const agentStyles: Record<AgentId, { bg: string; fg: string; ring: string }> = {
     fg: 'text-agent-claude-fg',
     ring: 'ring-agent-claude-ring',
   },
+  gemini: {
+    bg: 'bg-agent-grok-bg',
+    fg: 'text-agent-grok-fg',
+    ring: 'ring-agent-grok-ring',
+  },
   'mock-alpha': {
     bg: 'bg-agent-codex-bg',
     fg: 'text-agent-codex-fg',
@@ -257,6 +262,9 @@ export function AgentAvatar({
             <path d="M4 13.5c2.2-3.5 5.2-5 8.8-4.5 2.7.4 5 1.8 7.2 4.2-2.2 2.8-5.1 4.3-8.6 4.3-3.1 0-5.6-1.4-7.4-4Z" />
             <circle cx="14.5" cy="12.2" r="1.2" fill="currentColor" stroke="none" />
           </>
+        )}
+        {id === 'gemini' && (
+          <span className="text-[10px] font-semibold">G</span>
         )}
         {id === 'claude' && (
           <>

@@ -8,9 +8,12 @@ pub struct AgentInfo {
     pub id: String,
     pub name: String,
     pub available: bool,
+    pub auth_required: bool,
     pub detail: String,
     pub binary_path: Option<String>,
+    pub version: Option<String>,
     pub install_hint: String,
+    pub login_hint: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -109,6 +112,8 @@ pub struct AssignWorkRequest {
     pub agent_id: String,
     pub project_path: String,
     pub branch: Option<String>,
+    pub use_current_worktree: bool,
+    pub worktree_path: Option<String>,
 }
 
 pub fn agent_name(id: &str) -> &'static str {
@@ -116,6 +121,8 @@ pub fn agent_name(id: &str) -> &'static str {
         "codex" => "Codex",
         "grok" => "Grok Build",
         "dsh" => "DeepSeek Harness",
+        "claude" => "Claude Code",
+        "gemini" => "Gemini CLI",
         "mock-alpha" => "Mock Alpha",
         "mock-beta" => "Mock Beta",
         "human" => "主持人",

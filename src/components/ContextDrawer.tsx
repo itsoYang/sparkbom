@@ -12,6 +12,7 @@ interface ContextDrawerProps {
   onAddWorktree: (projectId: string, branchName: string) => void
   onAdoptProposal: (proposalId: string) => void
   onOpenAgentSettings: () => void
+  onOpenWorktree: (path: string) => void
   onClose: () => void
 }
 
@@ -25,6 +26,7 @@ export function ContextDrawer({
   onAddWorktree,
   onAdoptProposal,
   onOpenAgentSettings,
+  onOpenWorktree,
   onClose,
 }: ContextDrawerProps) {
   const [addingWtFor, setAddingWtFor] = useState<string | null>(null)
@@ -189,6 +191,13 @@ export function ContextDrawer({
                           ))}
                         </ul>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorktree(activeWt.path)}
+                        className="text-left text-[11px] text-muted transition-colors hover:text-ink"
+                      >
+                        打开这个 Worktree 目录
+                      </button>
                       {worktreeDiffs[activeWt.path] && (
                         <pre className="max-h-36 overflow-auto whitespace-pre-wrap rounded-lg bg-surface-subtle px-2 py-1.5 font-mono text-[10.5px] leading-relaxed text-secondary">
                           {worktreeDiffs[activeWt.path]}

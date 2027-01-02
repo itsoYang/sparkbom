@@ -14,6 +14,7 @@ interface SettingsModalProps {
   agents: AgentCLI[]
   onToggleAgent: (id: AgentId) => void
   onUpdateAgentPath: (id: AgentId, path: string) => void
+  onLoginAgent: (id: AgentId) => void
   onRescanAgents: () => void
   onReconnectAgent: (id: AgentId) => void
   scanning: boolean
@@ -56,6 +57,7 @@ export function SettingsModal({
   agents,
   onToggleAgent,
   onUpdateAgentPath,
+  onLoginAgent,
   onRescanAgents,
   onReconnectAgent,
   scanning,
@@ -197,10 +199,10 @@ export function SettingsModal({
                             {item.status !== 'ready' && (
                               <button
                                 type="button"
-                                onClick={() => onReconnectAgent(item.id)}
+                                onClick={() => item.status === 'auth_required' ? onLoginAgent(item.id) : onReconnectAgent(item.id)}
                                 className="h-7 rounded-md border border-line bg-canvas px-2 text-[11.5px] font-medium text-ink transition-colors hover:bg-surface-hover"
                               >
-                                {item.status === 'auth_required' ? '验证接入' : '尝试连接'}
+                                {item.status === 'auth_required' ? '去登录' : '尝试连接'}
                               </button>
                             )}
                             <button

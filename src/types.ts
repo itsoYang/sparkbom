@@ -2,9 +2,12 @@ export type AgentInfo = {
   id: string;
   name: string;
   available: boolean;
+  authRequired: boolean;
   detail: string;
   binaryPath: string | null;
+  version: string | null;
   installHint: string;
+  loginHint: string;
 };
 
 export type WorktreeInfo = {

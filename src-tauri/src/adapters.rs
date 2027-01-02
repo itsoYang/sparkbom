@@ -33,32 +33,102 @@ pub fn detect_agents() -> Vec<AgentInfo> {
         detect_cli("codex", "Codex", "codex"),
         detect_cli("grok", "Grok Build", "grok"),
         detect_cli("dsh", "DeepSeek Harness", "dsh"),
-        AgentInfo {
-            id: "mock-alpha".into(),
-            name: "Mock Alpha".into(),
-            available: true,
-            detail: "没有本机 CLI 时用来跑通讨论".into(),
-            binary_path: None,
-            install_hint: String::new(),
-        },
-        AgentInfo {
-            id: "mock-beta".into(),
-            name: "Mock Beta".into(),
-            available: true,
-            detail: "第二个模拟 Agent，用来交叉验证".into(),
-            binary_path: None,
-            install_hint: String::new(),
-        },
+        detect_cli("claude", "Claude Code", "claude"),
+        detect_cli("gemini", "Gemini CLI", "gemini"),
+        mock_agent("mock-alpha", "Mock Alpha", "没有本机 CLI 时用来跑通讨论"),
+        mock_agent("mock-beta", "Mock Beta", "第二个模拟 Agent，用来交叉验证"),
     ]
+}
+
+pub async fn detect_agents_probed() -> Vec<AgentInfo> {
+    let mut agents = detect_agents();
+    for agent in &mut agents {
+        if agent.id.starts_with("mock-") {
+            continue;
+        }
+        let Some(path) = agent.binary_path.clone() else {
+            continue;
+        };
+        agent.version = probe_version(&path).await;
+        match probe_auth(&agent.id, &path).await {
+            AuthState::Ready => {
+                agent.available = true;
+                agent.auth_required = false;
+                agent.detail = format!("已登录 · {}", path);
+            }
+            AuthState::Required => {
+                agent.available = false;
+                agent.auth_required = true;
+                agent.detail = "已安装，但还没有登录".into();
+            }
+            AuthState::Unknown => {
+                agent.available = true;
+                agent.auth_required = false;
+                agent.detail = format!("已找到 {path}，登录态未能确认");
+            }
+        }
+    }
+    agents
+}
+
+fn mock_agent(id: &str, name: &str, detail: &str) -> AgentInfo {
+    AgentInfo {
+        id: id.into(),
+        name: name.into(),
+        available: true,
+        auth_required: false,
+        detail: detail.into(),
+        binary_path: None,
+        version: None,
+        install_hint: String::new(),
+        login_hint: String::new(),
+    }
 }
 
 pub fn install_hint(agent_id: &str) -> &'static str {
     match agent_id {
-        "codex" => "安装 Codex CLI：npm install -g @openai/codex\n或：curl -fsSL https://chatgpt.com/codex/install.sh | sh\n装好后运行 codex 登录。",
-        "grok" => "安装 Grok Build CLI：curl -fsSL https://x.ai/cli/unified/install.sh | bash\n装好后运行 grok 登录。",
-        "dsh" => "安装 DeepSeek Harness CLI：npm install -g @deepseek-ai/dsh\n需要 Node.js 22.19+。装好后运行 dsh --version 确认。",
+        "codex" => "安装 Codex CLI：npm install -g @openai/codex\n或：curl -fsSL https://chatgpt.com/codex/install.sh | sh\n装好后运行 codex login。",
+        "grok" => "安装 Grok Build CLI：curl -fsSL https://x.ai/cli/unified/install.sh | bash\n装好后运行 grok login。",
+        "dsh" => "安装 DeepSeek Harness CLI：npm install -g @deepseek-ai/dsh\n需要 Node.js 22.19+。装好后配置 DeepSeek 账号或 API Key。",
+        "claude" => "安装 Claude Code：npm install -g @anthropic-ai/claude-code\n装好后运行 claude auth login。",
+        "gemini" => "安装 Gemini CLI：npm install -g @google/gemini-cli\n装好后运行 gemini，并选择登录方式。",
         _ => "",
     }
+}
+
+pub fn login_hint(agent_id: &str) -> &'static str {
+    match agent_id {
+        "codex" => "运行 codex login，按浏览器提示完成登录。无浏览器时用 codex login --device-auth。",
+        "grok" => "运行 grok login。无浏览器时用 grok login --device-auth。",
+        "dsh" => "运行 dsh，登录 DeepSeek 账号，或配置 DEEPSEEK_API_KEY。",
+        "claude" => "运行 claude auth login，按提示完成登录。",
+        "gemini" => "运行 gemini，选择 Login with Google 或配置 GEMINI_API_KEY。",
+        _ => "",
+    }
+}
+
+pub fn start_login(agent_id: &str) -> Result<String> {
+    let bin = match agent_id {
+        "codex" | "grok" | "dsh" | "claude" | "gemini" => agent_id,
+        _ => return Err(SparkError::msg("这个 Agent 不需要登录")),
+    };
+    let program = resolve_cli(bin).ok_or_else(|| SparkError::msg(format!("未找到 {bin} CLI")))?;
+    let args: &[&str] = match agent_id {
+        "codex" => &["login"],
+        "grok" => &["login"],
+        "claude" => &["auth", "login"],
+        "gemini" => &[],
+        "dsh" => &[],
+        _ => &[],
+    };
+    std::process::Command::new(&program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|err| SparkError::msg(format!("无法启动登录：{err}")))?;
+    Ok(login_hint(agent_id).into())
 }
 
 pub fn inspect_project(path: &str) -> ProjectInspection {
@@ -514,7 +584,7 @@ fn command_for(
                 project_path.display().to_string(),
                 "--sandbox".into(),
                 if mode == AgentMode::Work {
-                    "workspace-write".into()
+                    "workspace".into()
                 } else {
                     "read-only".into()
                 },
@@ -535,11 +605,44 @@ fn command_for(
             vec![
                 "--profile".into(),
                 "headless".into(),
+                "--permission-mode".into(),
+                if mode == AgentMode::Work {
+                    "workspace-write".into()
+                } else {
+                    "read-only".into()
+                },
                 "--approval-policy".into(),
                 "never".into(),
                 prompt.into(),
             ],
         )),
+        "claude" => {
+            let mut args = vec!["-p".into(), prompt.into()];
+            if mode == AgentMode::Discuss {
+                args.push("--permission-mode".into());
+                args.push("plan".into());
+                args.push("--allowedTools".into());
+                args.push("Read,Grep,Glob".into());
+            } else {
+                args.push("--permission-mode".into());
+                args.push("acceptEdits".into());
+            }
+            Ok((
+                resolve_cli("claude").ok_or_else(|| SparkError::msg("未找到 Claude Code CLI"))?,
+                args,
+            ))
+        }
+        "gemini" => {
+            let mut args = vec!["-p".into(), prompt.into()];
+            if mode == AgentMode::Work {
+                args.push("--approval-mode".into());
+                args.push("auto_edit".into());
+            }
+            Ok((
+                resolve_cli("gemini").ok_or_else(|| SparkError::msg("未找到 Gemini CLI"))?,
+                args,
+            ))
+        }
         other => Err(SparkError::msg(format!("未知 Agent：{other}"))),
     }
 }
@@ -611,19 +714,138 @@ fn detect_cli(id: &str, name: &str, bin: &str) -> AgentInfo {
             id: id.into(),
             name: name.into(),
             available: true,
+            auth_required: false,
             detail: format!("已找到 {}", path.display()),
             binary_path: Some(path.display().to_string()),
+            version: None,
             install_hint: install_hint(id).into(),
+            login_hint: login_hint(id).into(),
         },
         None => AgentInfo {
             id: id.into(),
             name: name.into(),
             available: false,
+            auth_required: false,
             detail: format!("未找到 {bin}"),
             binary_path: None,
+            version: None,
             install_hint: install_hint(id).into(),
+            login_hint: login_hint(id).into(),
         },
     }
+}
+
+enum AuthState {
+    Ready,
+    Required,
+    Unknown,
+}
+
+async fn probe_version(program: &str) -> Option<String> {
+    let output = timeout(
+        Duration::from_secs(8),
+        Command::new(program)
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .env("PATH", augmented_path())
+            .output(),
+    )
+    .await
+    .ok()?
+    .ok()?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    let line = text.lines().next().unwrap_or("").trim();
+    if line.is_empty() {
+        None
+    } else {
+        Some(line.chars().take(40).collect())
+    }
+}
+
+async fn probe_auth(agent_id: &str, program: &str) -> AuthState {
+    match agent_id {
+        "codex" => probe_command(program, &["login", "status"], |ok, text| {
+            if ok && !text.to_lowercase().contains("not logged in") {
+                AuthState::Ready
+            } else {
+                AuthState::Required
+            }
+        })
+        .await,
+        "claude" => probe_command(program, &["auth", "status"], |ok, _| {
+            if ok {
+                AuthState::Ready
+            } else {
+                AuthState::Required
+            }
+        })
+        .await,
+        "grok" => probe_command(program, &["models"], |_, text| {
+            let lower = text.to_lowercase();
+            if lower.contains("not authenticated") || lower.contains("not logged in") {
+                AuthState::Required
+            } else if lower.contains("logged in") {
+                AuthState::Ready
+            } else {
+                AuthState::Unknown
+            }
+        })
+        .await,
+        "dsh" => {
+            if env_or_file_present(&["DEEPSEEK_API_KEY"], &[".dsh/.credentials.yaml"]) {
+                AuthState::Ready
+            } else {
+                AuthState::Unknown
+            }
+        }
+        "gemini" => {
+            if env_or_file_present(&["GEMINI_API_KEY", "GOOGLE_API_KEY"], &[".gemini/oauth_creds.json"]) {
+                AuthState::Ready
+            } else {
+                AuthState::Unknown
+            }
+        }
+        _ => AuthState::Unknown,
+    }
+}
+
+async fn probe_command(program: &str, args: &[&str], classify: impl Fn(bool, &str) -> AuthState) -> AuthState {
+    let output = timeout(
+        Duration::from_secs(8),
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .env("PATH", augmented_path())
+            .output(),
+    )
+    .await;
+    match output {
+        Ok(Ok(output)) => {
+            let text = format!(
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            classify(output.status.success(), &text)
+        }
+        _ => AuthState::Unknown,
+    }
+}
+
+fn env_or_file_present(envs: &[&str], files: &[&str]) -> bool {
+    if envs.iter().any(|key| env::var_os(key).is_some()) {
+        return true;
+    }
+    let Some(home) = env::var_os("HOME") else {
+        return false;
+    };
+    files.iter().any(|rel| PathBuf::from(&home).join(rel).is_file())
 }
 
 fn is_cli_file(path: &Path) -> bool {

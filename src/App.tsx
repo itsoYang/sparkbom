@@ -3,15 +3,21 @@ import {
   assignWork,
   createWorktree,
   detectAgents,
+  disabledAgents,
   inspectProject,
   isTauri,
   listDiscussions,
   onDiscussionUpdated,
+  openPath,
   pickProjectDir,
+  retryDiscussion,
   sendHumanMessage,
+  setAgentEnabled,
   setAgentPath,
   setDiscussionContext,
+  startAgentLogin,
   startDiscussion,
+  stopDiscussion,
   worktreeDiff,
 } from './api'
 import { AssignWorkModal } from './components/AssignWorkModal'
@@ -64,6 +70,20 @@ const AGENT_META: Record<string, { uiId: AgentId; cliName: string; model: string
     specialty: '边界推理',
     sandboxFlags: '--permission-mode read-only',
   },
+  claude: {
+    uiId: 'claude',
+    cliName: 'claude',
+    model: 'claude',
+    specialty: '代码修改',
+    sandboxFlags: '--permission-mode plan',
+  },
+  gemini: {
+    uiId: 'gemini',
+    cliName: 'gemini',
+    model: 'gemini',
+    specialty: '仓库理解',
+    sandboxFlags: '-p',
+  },
   'mock-alpha': {
     uiId: 'mock-alpha',
     cliName: 'mock-alpha',
@@ -104,6 +124,8 @@ function detectedName(agentId: string): string {
   if (agentId === 'dsh') return 'DeepSeek Harness'
   if (agentId === 'codex') return 'Codex'
   if (agentId === 'grok') return 'Grok Build'
+  if (agentId === 'claude') return 'Claude Code'
+  if (agentId === 'gemini') return 'Gemini CLI'
   if (agentId === 'mock-alpha') return 'Mock Alpha'
   if (agentId === 'mock-beta') return 'Mock Beta'
   return agentId
@@ -148,14 +170,14 @@ function toAgentCli(agent: AgentInfo, enabled: boolean): AgentCLI {
     name: agent.name,
     cliName: meta?.cliName ?? agent.id,
     binaryPath: agent.binaryPath ?? (agent.available ? agent.detail : '未检测到'),
-    version: '—',
+    version: agent.version ?? '—',
     model: meta?.model ?? agent.id,
-    status: agent.available ? 'ready' : 'offline',
-    enabled: agent.available && enabled,
+    status: agent.authRequired ? 'auth_required' : agent.available ? 'ready' : 'offline',
+    enabled: agent.available && !agent.authRequired && enabled,
     sandboxFlags: meta?.sandboxFlags ?? 'read-only',
     statusNote: agent.detail,
     specialty: meta?.specialty ?? '',
-    installHint: agent.installHint ?? '',
+    installHint: agent.authRequired ? (agent.loginHint || agent.installHint || '') : (agent.installHint ?? ''),
   }
 }
 
@@ -384,6 +406,9 @@ export default function App() {
       return
     }
     void refreshAgents()
+    void disabledAgents().then((ids) => {
+      setEnabledAgents(Object.fromEntries(ids.map((id) => [id, false])))
+    }).catch(() => undefined)
     void listDiscussions().then((items) => {
       setDiscussions(items)
       setActiveGroupId((current) => current || items[0]?.id || '')
@@ -501,7 +526,13 @@ export default function App() {
     }
   }
 
-  async function handleAssignWork(payload: { agentId: AgentId; projectPath: string; branch: string }) {
+  async function handleAssignWork(payload: {
+    agentId: AgentId
+    projectPath: string
+    branch: string
+    useCurrentWorktree: boolean
+    worktreePath?: string
+  }) {
     if (!activeDiscussion) return
     setBusy(true)
     setError(null)
@@ -511,6 +542,8 @@ export default function App() {
         toBackendAgentId(payload.agentId),
         payload.projectPath,
         payload.branch,
+        payload.useCurrentWorktree,
+        payload.worktreePath,
       )
       setDiscussions((prev) => upsertDiscussion(prev, next))
       setAssignOpen(false)
@@ -989,6 +1022,32 @@ export default function App() {
                 ))}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
+                {discussing && activeDiscussion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void stopDiscussion(activeDiscussion.id)
+                        .then((next) => setDiscussions((prev) => upsertDiscussion(prev, next)))
+                        .catch((err) => setError(String(err)))
+                    }}
+                    className="hidden h-7 items-center rounded-lg px-2 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-hover hover:text-ink sm:inline-flex"
+                  >
+                    停止
+                  </button>
+                )}
+                {(activeDiscussion?.status === 'failed' || activeDiscussion?.error) && activeDiscussion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void retryDiscussion(activeDiscussion.id)
+                        .then((next) => setDiscussions((prev) => upsertDiscussion(prev, next)))
+                        .catch((err) => setError(String(err)))
+                    }}
+                    className="hidden h-7 items-center rounded-lg px-2 text-[12px] font-medium text-secondary transition-colors hover:bg-surface-hover hover:text-ink sm:inline-flex"
+                  >
+                    重试
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => openAssignFor(null)}
@@ -1055,6 +1114,9 @@ export default function App() {
             openAssignFor(proposal ? toUiAgentId(proposal.agentId) : null)
           }}
           onOpenAgentSettings={() => openSettings('agents')}
+          onOpenWorktree={(path) => {
+            void openPath(path).catch((err) => setError(String(err)))
+          }}
           onClose={() => setContextOpen(false)}
         />
       )}
@@ -1071,7 +1133,14 @@ export default function App() {
         agents={agents}
         onToggleAgent={(id) => {
           const backendId = toBackendAgentId(id)
-          setEnabledAgents((prev) => ({ ...prev, [backendId]: !(prev[backendId] ?? true) }))
+          const nextEnabled = !(enabledAgents[backendId] ?? true)
+          setEnabledAgents((prev) => ({ ...prev, [backendId]: nextEnabled }))
+          void setAgentEnabled(backendId, nextEnabled).catch((err) => setError(String(err)))
+        }}
+        onLoginAgent={(id) => {
+          void startAgentLogin(toBackendAgentId(id))
+            .then(() => refreshAgents())
+            .catch((err) => setError(String(err)))
         }}
         onUpdateAgentPath={(id, path) => {
           void setAgentPath(toBackendAgentId(id), path)

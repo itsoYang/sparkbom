@@ -25,7 +25,7 @@ struct AppState {
 async fn detect_agents(state: State<'_, AppState>) -> Result<Vec<AgentInfo>, String> {
     let paths = state.db.lock().await.cli_paths().map_err(|err| err.to_string())?;
     adapters::set_cli_overrides(paths);
-    Ok(adapters::detect_agents())
+    Ok(adapters::detect_agents_probed().await)
 }
 
 #[tauri::command]
@@ -34,8 +34,8 @@ async fn set_agent_path(
     agent_id: String,
     path: String,
 ) -> Result<Vec<AgentInfo>, String> {
-    if !matches!(agent_id.as_str(), "codex" | "grok" | "dsh") {
-        return Err("只能配置 Codex、Grok Build 或 DeepSeek Harness 的路径".into());
+    if !matches!(agent_id.as_str(), "codex" | "grok" | "dsh" | "claude" | "gemini") {
+        return Err("只能配置已接入的本机编码 CLI 路径".into());
     }
     let trimmed = path.trim();
     if !trimmed.is_empty() && !std::path::Path::new(trimmed).is_file() {
@@ -57,12 +57,96 @@ async fn set_agent_path(
         let paths = db.cli_paths().map_err(|err| err.to_string())?;
         adapters::set_cli_overrides(paths);
     }
-    Ok(adapters::detect_agents())
+    Ok(adapters::detect_agents_probed().await)
 }
 
 #[tauri::command]
 fn inspect_project(path: String) -> ProjectInspection {
     adapters::inspect_project(&path)
+}
+
+#[tauri::command]
+fn start_agent_login(agent_id: String) -> Result<String, String> {
+    adapters::start_login(&agent_id).map_err(Into::into)
+}
+
+#[tauri::command]
+async fn disabled_agents(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state.db.lock().await.enabled_agents().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn set_agent_enabled(
+    state: State<'_, AppState>,
+    agent_id: String,
+    enabled: bool,
+) -> Result<Vec<String>, String> {
+    let db = state.db.lock().await;
+    db.set_agent_enabled(&agent_id, enabled).map_err(|err| err.to_string())?;
+    db.enabled_agents().map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn stop_discussion(
+    state: State<'_, AppState>,
+    discussion_id: String,
+) -> Result<Discussion, String> {
+    let db = state.db.lock().await;
+    let discussion = db.get_discussion(&discussion_id).map_err(|err| err.to_string())?;
+    if matches!(discussion.status.as_str(), "proposing" | "critiquing" | "replying" | "working" | "draft") {
+        db.set_status(&discussion_id, "awaiting_decision", Some("已停止当前任务"))
+            .map_err(|err| err.to_string())?;
+        db.add_turn(&discussion_id, 3, "hub", "主持人已停止当前任务。")
+            .map_err(|err| err.to_string())?;
+    }
+    db.get_discussion(&discussion_id).map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+async fn retry_discussion(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    discussion_id: String,
+) -> Result<Discussion, String> {
+    let db = state.db.clone();
+    let snapshot = db.lock().await.get_discussion(&discussion_id).map_err(|err| err.to_string())?;
+    if snapshot.status != "failed" && snapshot.error.is_none() {
+        return Ok(snapshot);
+    }
+    {
+        let db = db.lock().await;
+        db.set_status(&discussion_id, "draft", None).map_err(|err| err.to_string())?;
+    }
+    let handle = app.clone();
+    let retry_id = discussion_id.clone();
+    tokio::spawn(async move {
+        if let Err(err) = orchestrator::run_rounds(db.clone(), &retry_id, &|discussion| {
+            let _ = handle.emit("discussion-updated", discussion);
+        })
+        .await
+        {
+            let db = db.lock().await;
+            let _ = db.set_status(&retry_id, "failed", Some(&err.to_string()));
+        }
+    });
+    state
+        .db
+        .lock()
+        .await
+        .get_discussion(&discussion_id)
+        .map_err(|err| err.to_string())
+}
+
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    if !std::path::Path::new(&path).exists() {
+        return Err(format!("路径不存在：{path}"));
+    }
+    std::process::Command::new("xdg-open")
+        .arg(&path)
+        .spawn()
+        .map_err(|err| err.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -195,6 +279,12 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             detect_agents,
             set_agent_path,
+            start_agent_login,
+            disabled_agents,
+            set_agent_enabled,
+            open_path,
+            stop_discussion,
+            retry_discussion,
             inspect_project,
             pick_project_dir,
             list_discussions,
